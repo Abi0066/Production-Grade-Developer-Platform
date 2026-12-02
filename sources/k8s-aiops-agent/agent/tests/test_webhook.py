@@ -1,0 +1,165 @@
+"""Tests de la route POST /webhook.
+
+`TestClient` est utilisé sans bloc `with` : le lifespan ne s'exécute pas,
+donc aucun appel à Kubernetes ni à Ollama. La tâche de fond est remplacée
+pour vérifier ce qui lui est transmis.
+
+Chaque test authentifié passe par la fixture `auth`, qui installe le jeton
+attendu et l'en-tête correspondant. Les tests d'authentification eux-mêmes
+sont regroupés en bas du fichier.
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+
+TOKEN = "test-token"
+
+
+@pytest.fixture
+def received(monkeypatch):
+    batches = []
+
+    async def fake_process_alerts(alerts):
+        batches.append(alerts)
+
+    monkeypatch.setattr(main, "process_alerts", fake_process_alerts)
+    # L'anti-doublon est un état du module : chaque test part de zéro.
+    monkeypatch.setattr(main, "_recent_alerts", {})
+    return batches
+
+
+@pytest.fixture
+def auth(monkeypatch):
+    """Installe le jeton attendu et renvoie l'en-tête à envoyer."""
+    monkeypatch.setattr(main, "WEBHOOK_TOKEN", TOKEN)
+    return {"Authorization": f"Bearer {TOKEN}"}
+
+
+@pytest.fixture
+def client():
+    return TestClient(main.app)
+
+
+def test_firing_alert_is_accepted_and_analyzed(client, received, auth):
+    payload = {
+        "version": "4",
+        "receiver": "aiops-agent",
+        "alerts": [
+            {"status": "firing", "labels": {"alertname": "DemoAppCrashLooping"}},
+            {"status": "resolved", "labels": {"alertname": "DemoAppDown"}},
+        ],
+    }
+    response = client.post("/webhook", json=payload, headers=auth)
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "accepted",
+        "analyzed": 1,
+        "duplicates": 0,
+        "alertnames": ["DemoAppCrashLooping"],
+    }
+    assert [[a.alertname for a in batch] for batch in received] == [["DemoAppCrashLooping"]]
+
+
+def test_same_incident_is_analyzed_once(client, received, auth):
+    # Alertmanager renvoie tout le groupe quand une alerte y entre : l'alerte
+    # déjà diagnostiquée ne doit pas repartir pour une inférence.
+    alert = {"status": "firing", "fingerprint": "abc", "startsAt": "2026-01-01T10:00:00Z"}
+    newcomer = {"status": "firing", "fingerprint": "def", "startsAt": "2026-01-01T10:01:00Z"}
+
+    client.post("/webhook", json={"alerts": [alert]}, headers=auth)
+    second = client.post("/webhook", json={"alerts": [alert, newcomer]}, headers=auth).json()
+
+    assert (second["analyzed"], second["duplicates"]) == (1, 1)
+    assert [[a.fingerprint for a in batch] for batch in received] == [["abc"], ["def"]]
+
+
+def test_new_occurrence_of_same_alert_is_analyzed(client, received, auth):
+    # Même empreinte, nouveau `startsAt` : l'incident s'est résolu puis a repris.
+    first = {"status": "firing", "fingerprint": "abc", "startsAt": "2026-01-01T10:00:00Z"}
+    again = {**first, "startsAt": "2026-01-01T11:00:00Z"}
+
+    client.post("/webhook", json={"alerts": [first]}, headers=auth)
+    assert client.post("/webhook", json={"alerts": [again]}, headers=auth).json()["analyzed"] == 1
+
+
+def test_only_resolved_alerts_trigger_nothing(client, received, auth):
+    payload = {"alerts": [{"status": "resolved", "labels": {"alertname": "X"}}]}
+    response = client.post("/webhook", json=payload, headers=auth)
+    assert response.status_code == 200
+    assert response.json()["analyzed"] == 0
+    assert received == []
+
+
+def test_invalid_json_is_rejected(client, received, auth):
+    response = client.post(
+        "/webhook", content=b"{not json", headers={**auth, "content-type": "application/json"}
+    )
+    assert response.status_code == 400
+    assert received == []
+
+
+def test_payload_with_wrong_shape_is_rejected(client, received, auth):
+    response = client.post("/webhook", json={"alerts": "not-a-list"}, headers=auth)
+    assert response.status_code == 400
+    assert received == []
+
+
+# ---------------------------------------------------------------------------
+# Authentification
+# ---------------------------------------------------------------------------
+
+
+def test_missing_token_is_rejected_before_parsing(client, received, auth):
+    # 401 et non 400 : l'authentification passe AVANT la lecture du corps.
+    # Un client non authentifié n'apprend rien de la validité de son payload.
+    response = client.post(
+        "/webhook", content=b"{not json", headers={"content-type": "application/json"}
+    )
+    assert response.status_code == 401
+    assert received == []
+
+
+def test_wrong_token_is_rejected(client, received, auth):
+    response = client.post(
+        "/webhook",
+        json={"alerts": [{"status": "firing", "labels": {"alertname": "X"}}]},
+        headers={"Authorization": "Bearer not-the-token"},
+    )
+    assert response.status_code == 401
+    assert received == []
+
+
+def test_wrong_scheme_is_rejected(client, received, auth):
+    response = client.post(
+        "/webhook",
+        json={"alerts": [{"status": "firing", "labels": {"alertname": "X"}}]},
+        headers={"Authorization": f"Basic {TOKEN}"},
+    )
+    assert response.status_code == 401
+
+
+def test_unconfigured_token_fails_closed(client, received, monkeypatch):
+    # Sans jeton configuré, l'endpoint refuse tout : c'est le comportement
+    # sûr. Le 503 dit explicitement quoi faire, au lieu de laisser passer.
+    monkeypatch.setattr(main, "WEBHOOK_TOKEN", "")
+    response = client.post(
+        "/webhook", json={"alerts": [{"status": "firing", "labels": {"alertname": "X"}}]}
+    )
+    assert response.status_code == 503
+    assert response.json()["error"] == "webhook authentication not configured"
+    assert received == []
+
+
+def test_probes_do_not_require_auth(client):
+    # La sonde de disponibilité est appelée par le kubelet, qui n'a pas le
+    # jeton : elle doit rester accessible sans authentification.
+    assert client.get("/health").status_code != 401
+    assert client.get("/live").status_code == 200
+
+
+def test_live_probe_depends_on_nothing(client):
+    response = client.get("/live")
+    assert response.status_code == 200
+    assert response.json() == {"status": "alive"}

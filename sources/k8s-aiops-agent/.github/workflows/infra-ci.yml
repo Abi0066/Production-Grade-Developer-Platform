@@ -1,0 +1,78 @@
+# CI de l'infrastructure : scripts, Dockerfiles, monitoring, manifests
+# Kubernetes et Terraform.
+#
+# Le job `validate` lance le même script que `make validate` : un échec de la
+# CI se reproduit à l'identique en local. Chaque outil tourne dans un
+# conteneur à version épinglée ; le runner GitHub fournit docker.
+#
+# Le job `images` construit les deux images, comme `make build` : un
+# Dockerfile cassé est détecté avant d'arriver sur la branche principale.
+# L'app de démo est ensuite démarrée avec le durcissement de son manifest.
+
+name: infra-ci
+
+# Pas de filtre `paths:` : ce workflow sert de check requis sur `main`.
+# Un check requis qui ne se déclenche pas laisse la PR bloquée sur
+# "Expected" indéfiniment — c'est le piège classique des filtres de chemins.
+# Le coût d'un run inutile (~1 min) est inférieur à celui d'une PR
+# impossible à merger.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Le runner a podman ET docker : on choisit docker, le runtime de
+      # référence sur GitHub Actions.
+      - name: Vérifications (make validate)
+        run: ./scripts/validate.sh
+        env:
+          CONTAINER_RUNTIME: docker
+
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        context: [app, agent]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Construction de l'image (${{ matrix.context }})
+        run: docker build -t "aiops-${{ matrix.context }}:ci" "${{ matrix.context }}"
+
+      # Scan AVANT toute publication. `ignore-unfixed` évite de bloquer sur
+      # des CVE de la distribution qu'on ne peut pas corriger depuis ce
+      # dépôt ; le gate reste sur ce qui est réparable. Les versions de
+      # l'action et de Trivy sont épinglées pour que le résultat soit
+      # reproductible.
+      - name: Scan de vulnérabilités (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: aiops-${{ matrix.context }}:ci
+          version: v0.76.2
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      # L'app de démo doit démarrer avec le durcissement de son manifest
+      # (racine en lecture seule, UID 1000, aucune capability), répondre, puis
+      # s'arrêter sur SIGTERM avec le code 0. Sans handler, son PID 1 ignore
+      # SIGTERM et finit tué par SIGKILL : code 137, celui d'un OOM.
+      - name: Démarrage durci et arrêt propre (app)
+        if: matrix.context == 'app'
+        run: |
+          docker run -d --name app -p 8000:8000 --read-only --tmpfs /tmp \
+            --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
+            aiops-app:ci
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8000/health
+          docker stop --time 5 app
+          test "$(docker inspect --format '{{.State.ExitCode}}' app)" -eq 0
