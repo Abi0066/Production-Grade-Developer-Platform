@@ -11,7 +11,9 @@
 
 name: infra-ci
 
-# Pas de filtre `paths:` : ce workflow sert de check requis sur `main`.
+# Pas de filtre `paths:` : ses jobs `validate`, `images (app)` et
+# `images (agent)` sont des checks requis par le ruleset
+# `main-required-checks`.
 # Un check requis qui ne se déclenche pas laisse la PR bloquée sur
 # "Expected" indéfiniment — c'est le piège classique des filtres de chemins.
 # Le coût d'un run inutile (~1 min) est inférieur à celui d'une PR

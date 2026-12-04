@@ -23,6 +23,11 @@ projet suit [SemVer](https://semver.org/lang/fr/) à partir de la v1.0.0.
   le seul scan bloquant tournait dans `infra-ci`, en parallèle et sur une
   autre construction : une image vulnérable pouvait partir sur GHCR puis être
   déployée par Flux. L'image poussée est désormais exactement celle scannée.
+- `main` exige les checks d'`agent-ci` et d'`infra-ci` (ruleset
+  `main-required-checks`). Le commit de bump, qui n'a pas de checks, est
+  poussé en SSH par la deploy key `k8s-aiops-bump`, seule exception du
+  ruleset. Sa clé privée est un secret de l'environnement `bump`, réservé à
+  `main`, et le `GITHUB_TOKEN` passe en lecture seule par défaut.
 
 ### Sécurité
 - Les images de l'application et de l'agent installent OpenSSL

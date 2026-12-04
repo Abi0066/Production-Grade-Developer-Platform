@@ -8,7 +8,8 @@
 
 name: agent-ci
 
-# Pas de filtre `paths:` : ce workflow sert de check requis sur `main`.
+# Pas de filtre `paths:` : ce workflow est un check requis par le ruleset
+# `main-required-checks` (job `test`).
 # Voir le commentaire équivalent dans infra-ci.yml.
 on:
   push:
