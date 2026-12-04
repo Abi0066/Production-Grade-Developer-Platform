@@ -153,10 +153,55 @@ def test_unconfigured_token_fails_closed(client, received, monkeypatch):
 
 
 def test_probes_do_not_require_auth(client):
-    # La sonde de disponibilité est appelée par le kubelet, qui n'a pas le
-    # jeton : elle doit rester accessible sans authentification.
+    # Les sondes sont appelées par le kubelet, qui n'a pas le jeton : elles
+    # doivent rester accessibles sans authentification.
     assert client.get("/health").status_code != 401
+    assert client.get("/ready").status_code != 401
     assert client.get("/live").status_code == 200
+
+
+@pytest.fixture
+def deps(monkeypatch):
+    """Clients factices : Kubernetes répond, Ollama et Prometheus sont en panne."""
+
+    class FakeCore:
+        def __init__(self):
+            self.ok = True
+
+        async def list_namespaced_pod(self, **_kwargs):
+            if not self.ok:
+                raise RuntimeError("API Kubernetes injoignable")
+
+    class DownHttp:
+        async def get(self, *_args, **_kwargs):
+            raise RuntimeError("connexion refusée")
+
+    core = FakeCore()
+    monkeypatch.setattr(main, "core_v1", core)
+    monkeypatch.setattr(main, "http_client", DownHttp())
+    return core
+
+
+def test_ready_does_not_depend_on_ollama(client, deps):
+    # Ollama et Prometheus en panne : l'agent doit rester dans le Service,
+    # car le verdict et la correction ne dépendent pas d'eux.
+    response = client.get("/ready")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"
+    # /health, lui, signale la panne pour un humain.
+    assert client.get("/health").status_code == 503
+
+
+def test_ready_fails_without_kubernetes(client, deps):
+    deps.ok = False
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json()["status"] == "not ready"
+
+
+def test_ready_while_starting(client, monkeypatch):
+    monkeypatch.setattr(main, "http_client", None)
+    assert client.get("/ready").status_code == 503
 
 
 def test_live_probe_depends_on_nothing(client):

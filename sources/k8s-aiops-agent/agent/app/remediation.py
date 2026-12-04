@@ -40,6 +40,12 @@ Les garde-fous
    pour l'expliquer.
 6. **Tout est tracé** : chaque décision, y compris « ne rien faire », est
    renvoyée sous forme de dictionnaire et journalisée dans ANALYSIS_RESULT.
+7. **Pas de patch réel sur un Deployment géré par Flux.** Flux réapplique
+   Git à chaque réconciliation (5 min ici) : la limite reviendrait à sa
+   valeur d'origine, et l'annotation de délai, absente de Git, resterait et
+   bloquerait l'action suivante pendant tout le cooldown. Le correctif
+   tournerait en rond. L'agent s'abstient donc et dit quelle valeur reporter
+   dans Git. Le dry-run reste permis : il ne modifie rien.
 """
 
 from __future__ import annotations
@@ -73,6 +79,10 @@ ANNOTATION_CHANGE = "aiops-agent/autoheal-memory"
 # la liste envoyée REMPLACERAIT la liste existante : le Deployment perdrait
 # l'image, les sondes, et tous les autres conteneurs.
 STRATEGIC_MERGE = "application/strategic-merge-patch+json"
+
+# Label posé par le kustomize-controller de Flux sur chaque objet qu'il
+# applique : sa présence signifie que Git, et non l'agent, fixe la valeur.
+FLUX_LABEL = "kustomize.toolkit.fluxcd.io/name"
 
 MI = 1024**2
 
@@ -290,6 +300,17 @@ async def remediate(
         return done("skipped", f"plafond atteint ({current} >= {config.memory_max})")
     action["to"] = new_limit
 
+    # Garde-fou GitOps (voir le point 7 de la docstring du module) : un patch
+    # réel serait annulé par Flux et laisserait le cooldown bloquer la suite.
+    flux_owner = (deployment.metadata.labels or {}).get(FLUX_LABEL)
+    if flux_owner and not config.dry_run:
+        return done(
+            "skipped",
+            f"Deployment géré par Flux (Kustomization {flux_owner}) : un patch serait "
+            "annulé à la prochaine réconciliation. Reporter la limite "
+            f"{container}: {current} -> {new_limit} dans Git",
+        )
+
     body = {
         "metadata": {
             # Verrou optimiste : si le Deployment a changé depuis la lecture
@@ -327,7 +348,16 @@ async def remediate(
         return done("failed", f"patch refusé : {_api_error(exc)}")
 
     if config.dry_run:
-        return done("dry-run", "accepté par le serveur d'API, rien n'a été modifié")
+        reason = "accepté par le serveur d'API, rien n'a été modifié"
+        if flux_owner:
+            # Le mode par défaut sous Flux : dire dès maintenant où la
+            # correction devra être faite, puisque le mode réel s'abstiendra.
+            reason += (
+                f". Deployment géré par Flux (Kustomization {flux_owner}) : en mode réel, "
+                f"l'agent s'abstiendra. Reporter la limite {container}: {current} -> "
+                f"{new_limit} dans Git"
+            )
+        return done("dry-run", reason)
     return done("applied")
 
 

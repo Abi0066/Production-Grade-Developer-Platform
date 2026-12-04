@@ -8,8 +8,9 @@
 # `make validate` : tout nouveau fichier doit y être ajouté.
 #
 # L'ordre de la liste n'a pas d'importance : kustomize trie les objets par
-# type (le Namespace d'abord, les Deployments ensuite), et les sondes de
-# disponibilité font attendre l'agent tant qu'Ollama ne répond pas.
+# type (le Namespace d'abord, les Deployments ensuite). L'agent est prêt dès
+# que l'API Kubernetes répond, sans attendre Ollama : il tranche et corrige
+# sans LLM, le diagnostic rédigé arrive quand Ollama est disponible.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

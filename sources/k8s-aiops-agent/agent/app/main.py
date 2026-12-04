@@ -233,25 +233,57 @@ async def live() -> JSONResponse:
     )
 
 
-@app.get("/health", summary="Sonde de disponibilité (dépendances opérationnelles)")
-async def health() -> JSONResponse:
-    """Sonde de DISPONIBILITÉ : l'agent peut-il faire son travail ?
+@app.get("/ready", summary="Sonde de disponibilité (l'agent peut recevoir des alertes)")
+async def ready() -> JSONResponse:
+    """Sonde de DISPONIBILITÉ : l'agent peut-il traiter une alerte ?
 
-    Elle vérifie les dépendances réelles de l'agent :
+    Elle ne teste que l'API Kubernetes, la seule dépendance SANS laquelle
+    l'agent ne peut rien faire : sans elle, ni pod à examiner, ni verdict,
+    ni correction.
+
+    Ollama et Prometheus n'en font PAS partie. Le verdict et l'auto-guérison
+    sont décidés par le code avant l'appel au LLM, et les métriques ne sont
+    qu'une preuve d'appoint. Si la readiness dépendait d'Ollama, une panne
+    d'Ollama (ou le premier démarrage, pendant le téléchargement du modèle)
+    retirerait l'agent du Service : Alertmanager ne pourrait plus livrer, et
+    l'incident ne serait ni diagnostiqué ni corrigé, alors que ces étapes
+    n'ont pas besoin du LLM.
+
+    - **200** : l'agent reçoit et traite les alertes ;
+    - **503** : l'API Kubernetes ne répond pas. Le pod sort du Service mais
+      n'est pas redémarré (c'est le rôle de /live).
+
+    L'état de toutes les dépendances reste visible dans /health.
+    """
+    if http_client is None:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "starting"},
+        )
+    kubernetes = await _check_kubernetes()
+    return JSONResponse(
+        status_code=(
+            status.HTTP_200_OK if kubernetes["ok"] else status.HTTP_503_SERVICE_UNAVAILABLE
+        ),
+        content={"status": "ready" if kubernetes["ok"] else "not ready", "kubernetes": kubernetes},
+    )
+
+
+@app.get("/health", summary="État des dépendances (diagnostic humain)")
+async def health() -> JSONResponse:
+    """État détaillé des dépendances : l'agent peut-il faire TOUT son travail ?
+
+    Ce n'est plus la sonde de disponibilité (voir /ready) : c'est le rapport
+    lu par `make agent-health`. Il vérifie :
 
     - Ollama est-il joignable, et le modèle est-il présent ?
     - Prometheus est-il joignable ?
     - L'API Kubernetes répond-elle ?
 
-    On distingue deux états :
-
-    - **200** : l'agent fonctionne, il peut diagnostiquer ;
-    - **503** : une dépendance est cassée. Le pod est retiré du Service par
-      Kubernetes (il ne reçoit plus de trafic), mais il n'est PAS redémarré
-      (c'est le rôle de la sonde /live).
-
-    C'est ce qui distingue une panne « l'agent est mort » d'une panne
-    « l'agent est vivant mais ne peut rien faire ».
+    - **200** : tout fonctionne, diagnostic rédigé compris ;
+    - **503** : une dépendance est cassée. L'agent continue de recevoir les
+      alertes tant que /ready est vert : verdict et correction ont lieu, seul
+      le texte du LLM manque (ou les métriques, si Prometheus est en panne).
     """
     if http_client is None:
         return JSONResponse(

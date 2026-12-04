@@ -416,7 +416,7 @@ des deux images) et `images-release` (publication GHCR + commit de bump, sur
 │   └── Dockerfile
 ├── agent/                L'agent IA (étape 3)
 │   ├── app/
-│   │   ├── main.py       Service FastAPI : POST /webhook, GET /health
+│   │   ├── main.py       Service FastAPI : POST /webhook, GET /live, /ready, /health
 │   │   ├── models.py     Modèles Pydantic du payload Alertmanager (v4)
 │   │   ├── collector.py  Collecte des preuves (API K8s + Prometheus)
 │   │   ├── diagnosis.py  Verdict déterministe (le code décide, le LLM explique)
@@ -598,12 +598,18 @@ vérifie les dépendances — dont Ollama. Ollama n'était pas encore prêt, don
 la sonde échouait, donc Kubernetes redémarrait le pod. Et le redémarrage
 n'aurait rien réparé : Ollama était justement la chose qui manquait.
 
-La correction est la séparation des deux sondes :
+La correction est la séparation des sondes :
 
-| Sonde | Teste | Effet si elle échoue |
+| Endpoint | Teste | Effet s'il échoue |
 |---|---|---|
 | `/live` (vivacité) | le processus Python répond | le pod est redémarré |
-| `/health` (disponibilité) | Ollama, Prometheus et l'API K8s répondent | le pod sort du Service, mais n'est pas redémarré |
+| `/ready` (disponibilité) | l'API K8s répond | le pod sort du Service, mais n'est pas redémarré |
+| `/health` (rapport, pas une sonde) | Ollama, Prometheus et l'API K8s répondent | rien : il sert à `make agent-health` |
+
+La disponibilité ne dépend pas d'Ollama. Le verdict et l'auto-guérison sont
+décidés par le code avant l'appel au LLM : Ollama en panne, l'agent doit
+quand même recevoir l'alerte, trancher et corriger. Une sonde de disponibilité
+sur Ollama le retirerait du Service, et Alertmanager ne pourrait plus livrer.
 
 **La règle à retenir : la vivacité dépend de ce que je contrôle, la
 disponibilité dépend de ce que je consomme.** Redémarrer un composant ne
@@ -700,6 +706,7 @@ la même requête `/oom` répond 200.
 | Dry-run par défaut | `AUTOHEAL_DRY_RUN` (absent = `true`) | le patch part avec `dryRun=All` : le serveur d'API le valide (RBAC, schéma, admission) sans rien enregistrer |
 | Plafond | `AUTOHEAL_MEMORY_MAX` (`512Mi` ici) | relever une limite ne soigne pas une fuite mémoire : la hausse s'arrête |
 | Une action par Deployment et par fenêtre | `AUTOHEAL_COOLDOWN_S` (`3600`) | un second OOMKill juste après la correction signale une fuite, pas une limite trop basse |
+| Pas de patch réel sous Flux | label `kustomize.toolkit.fluxcd.io/name` sur le Deployment | Flux réapplique Git toutes les 5 min : la limite reviendrait à 128Mi et l'annotation de délai, absente de Git, bloquerait l'action suivante. L'agent s'abstient et indique la valeur à reporter dans Git ; le dry-run reste permis |
 | Le LLM ne décide rien | — | `remediation.py` ne lit que le verdict et l'état du cluster |
 | Tout est tracé | clé `remediation` d'`ANALYSIS_RESULT` | chaque décision est journalisée, y compris « ne rien faire » et pourquoi |
 

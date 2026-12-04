@@ -2,7 +2,8 @@
 #
 # Deux responsabilités, deux jobs :
 #
-#   build : construit demo-app et l'agent, les publie dans GHCR sous un tag
+#   build : construit demo-app et l'agent, les scanne avec Trivy (gate
+#           bloquant), puis seulement les publie dans GHCR sous un tag
 #           IMMUABLE `sha-<7 caractères du commit>`. Un tag immuable garantit
 #           qu'une image publiée ne change jamais de contenu : ce que le
 #           cluster tire correspond exactement au commit.
@@ -79,10 +80,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Construire SANS publier : l'image est chargée dans le démon Docker du
+      # runner pour être scannée. Une image ne part sur GHCR que si Trivy l'a
+      # validée, et c'est exactement cette image-là qui est poussée. La
+      # matrice traite chaque image à part : si l'une échoue, l'autre peut
+      # être déjà publiée, mais le bump (qui dépend des deux) n'a pas lieu et
+      # Flux ne déploie rien.
+      # Le scan d'infra-ci ne suffit pas : il tourne en parallèle, sur une
+      # autre construction, et ce workflow ne l'attend pas.
       - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
-          push: true
+          push: false
+          load: true
           # Un tag par commit, jamais `latest` : un déploiement doit pouvoir
           # être relié à un commit précis.
           tags: ${{ matrix.image }}:${{ needs.meta.outputs.tag }}
@@ -97,6 +107,22 @@ jobs:
           # remplaceraient mutuellement dans le cache GitHub Actions.
           cache-from: type=gha,scope=${{ matrix.context }}
           cache-to: type=gha,mode=max,scope=${{ matrix.context }}
+
+      # Même gate que infra-ci (mêmes versions, mêmes seuils) : une CVE
+      # HIGH/CRITICAL corrigeable bloque la publication, donc le bump, donc
+      # le déploiement par Flux.
+      - name: Scan de vulnérabilités (Trivy) avant publication
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ matrix.image }}:${{ needs.meta.outputs.tag }}
+          version: v0.76.2
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Publication sur GHCR (image scannée)
+        run: docker push "${{ matrix.image }}:${{ needs.meta.outputs.tag }}"
 
   bump:
     needs: [meta, build]

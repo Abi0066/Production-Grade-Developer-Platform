@@ -6,6 +6,24 @@ projet suit [SemVer](https://semver.org/lang/fr/) à partir de la v1.0.0.
 
 ## Unreleased
 
+### Corrections
+- La sonde de disponibilité de l'agent passe de `/health` à `/ready`, qui ne
+  teste que l'API Kubernetes. Avant, une panne d'Ollama (ou son premier
+  démarrage) retirait l'agent du Service : Alertmanager ne livrait plus, et
+  l'incident n'était ni tranché ni corrigé, alors que ces étapes n'utilisent
+  pas le LLM. `/health` reste le rapport complet lu par `make agent-health`.
+- L'auto-guérison n'applique plus de patch réel sur un Deployment géré par Flux
+  (label `kustomize.toolkit.fluxcd.io/name`). Flux remettait la limite de Git
+  en 5 min au plus, et l'annotation de délai, absente de Git, bloquait
+  l'action suivante pendant une heure. L'agent s'abstient et indique la
+  valeur à reporter dans Git ; le dry-run reste permis.
+
+### CI
+- `images-release` scanne chaque image avec Trivy avant de la publier. Avant,
+  le seul scan bloquant tournait dans `infra-ci`, en parallèle et sur une
+  autre construction : une image vulnérable pouvait partir sur GHCR puis être
+  déployée par Flux. L'image poussée est désormais exactement celle scannée.
+
 ### Sécurité
 - Le mot de passe admin Grafana n'est plus `admin` en clair dans le manifest :
   il vient du Secret `aiops-grafana-admin`, créé par

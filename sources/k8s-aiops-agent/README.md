@@ -404,7 +404,7 @@ and `images-release` (GHCR publication + bump commit, on `main` only).
 │   └── Dockerfile
 ├── agent/                The AI agent (step 3)
 │   ├── app/
-│   │   ├── main.py       FastAPI service: POST /webhook, GET /health
+│   │   ├── main.py       FastAPI service: POST /webhook, GET /live, /ready, /health
 │   │   ├── models.py     Pydantic models for the Alertmanager payload (v4)
 │   │   ├── collector.py  Evidence collection (K8s API + Prometheus)
 │   │   ├── diagnosis.py  Deterministic verdict (the code decides, the LLM explains)
@@ -581,12 +581,18 @@ including Ollama. Ollama was not ready yet, so the probe failed, so Kubernetes
 restarted the pod. And the restart would not have fixed anything: Ollama was
 precisely the thing that was missing.
 
-The fix is to separate the two probes:
+The fix is to separate the probes:
 
-| Probe | Tests | Effect if it fails |
+| Endpoint | Tests | Effect if it fails |
 |---|---|---|
 | `/live` (liveness) | the Python process responds | the pod is restarted |
-| `/health` (readiness) | Ollama, Prometheus and the K8s API respond | the pod leaves the Service, but is not restarted |
+| `/ready` (readiness) | the K8s API responds | the pod leaves the Service, but is not restarted |
+| `/health` (report, not a probe) | Ollama, Prometheus and the K8s API respond | nothing: it serves `make agent-health` |
+
+Readiness does not depend on Ollama. The verdict and the self-healing are
+decided by code before the LLM call: with Ollama down, the agent must still
+receive the alert, decide and fix. A readiness probe on Ollama would remove it
+from the Service, and Alertmanager could no longer deliver.
 
 **The rule to remember: liveness depends on what I control, readiness depends
 on what I consume.** Restarting a component only fixes the failures that are
@@ -677,6 +683,7 @@ OOMKill is enough) → webhook → verdict → patch → new pod at 192Mi → th
 | Dry-run by default | `AUTOHEAL_DRY_RUN` (absent = `true`) | the patch is sent with `dryRun=All`: the API server validates it (RBAC, schema, admission) without recording anything |
 | Ceiling | `AUTOHEAL_MEMORY_MAX` (`512Mi` here) | raising a limit does not cure a memory leak: the increase stops |
 | One action per Deployment per window | `AUTOHEAL_COOLDOWN_S` (`3600`) | a second OOMKill right after the fix indicates a leak, not a limit that is too low |
+| No real patch under Flux | label `kustomize.toolkit.fluxcd.io/name` on the Deployment | Flux re-applies Git every 5 min: the limit would go back to 128Mi and the cooldown annotation, absent from Git, would block the next action. The agent abstains and states the value to commit to Git; dry-run stays allowed |
 | The LLM decides nothing | — | `remediation.py` only reads the verdict and the cluster state |
 | Everything is traced | the `remediation` key of `ANALYSIS_RESULT` | every decision is logged, including "do nothing" and why |
 

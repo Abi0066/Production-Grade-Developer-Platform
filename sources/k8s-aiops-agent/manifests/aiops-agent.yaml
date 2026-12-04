@@ -191,6 +191,10 @@ spec:
             # schéma) sans rien enregistrer, et l'agent journalise ce qu'il
             # AURAIT fait. Passer en mode réel est une décision humaine :
             #   kubectl -n aiops set env deploy/aiops-agent AUTOHEAL_DRY_RUN=false
+            # Sous Flux (make gitops-up), cette commande serait annulée à la
+            # réconciliation suivante, et l'agent refuse de toute façon de
+            # patcher un Deployment géré par Flux (voir remediation.py) :
+            # en GitOps, la correction se reporte dans Git.
             - name: AUTOHEAL_ENABLED
               value: "true"
             - name: AUTOHEAL_DRY_RUN
@@ -234,17 +238,23 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 3
-          # La sonde de DISPONIBILITÉ (/health) : vérifie que l'agent peut
-          # réellement faire son travail, donc que ses dépendances
-          # (Ollama, Prometheus, API Kubernetes) répondent.
+          # La sonde de DISPONIBILITÉ (/ready) : vérifie que l'agent peut
+          # traiter une alerte, donc que l'API Kubernetes répond. C'est la
+          # seule dépendance indispensable : le verdict et l'auto-guérison
+          # sont décidés par le code, AVANT l'appel au LLM.
           #
-          # Si Ollama tombe, le pod sort du Service : il ne reçoit plus de
-          # webhook, mais il n'est pas redémarré pour rien. Kubernetes
-          # attend que la sonde redevienne verte pour le réinscrire dans
-          # le Service.
+          # Ollama n'en fait volontairement PAS partie. S'il en faisait
+          # partie, une panne d'Ollama (ou son premier démarrage, pendant le
+          # téléchargement du modèle) retirerait l'agent du Service :
+          # Alertmanager ne pourrait plus livrer, et l'incident ne serait ni
+          # diagnostiqué ni corrigé. Ollama en panne, l'agent tranche et
+          # corrige quand même ; seul le texte rédigé manque.
+          #
+          # L'état de toutes les dépendances reste lisible sur /health
+          # (`make agent-health`).
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: http
             initialDelaySeconds: 10
             periodSeconds: 15

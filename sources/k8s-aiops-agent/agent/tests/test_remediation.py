@@ -79,7 +79,7 @@ def make_pod(name="demo-app-7d9f8c6b5-abcde", rs="demo-app-7d9f8c6b5", owner_kin
     )
 
 
-def make_deployment(memory="128Mi", annotations=None, selector=None):
+def make_deployment(memory="128Mi", annotations=None, selector=None, labels=None):
     container = NS(
         name="demo-app",
         resources=NS(limits={"memory": memory, "cpu": "200m"}, requests={"memory": "64Mi"}),
@@ -88,6 +88,7 @@ def make_deployment(memory="128Mi", annotations=None, selector=None):
         metadata=NS(
             name="demo-app",
             namespace="aiops",
+            labels=labels,
             annotations=annotations,
             resource_version="4242",
         ),
@@ -246,6 +247,43 @@ def test_cooldown_expired_allows_a_new_action():
     old = (NOW - timedelta(hours=2)).isoformat()
     apps = FakeAppsV1(make_deployment(annotations={ANNOTATION_AT: old}))
     assert run(apps)["status"] == "applied"
+
+
+FLUX = {"kustomize.toolkit.fluxcd.io/name": "k8s-aiops-agent"}
+
+
+def test_flux_managed_deployment_is_not_patched_for_real():
+    # Flux réappliquerait Git et l'annotation de délai bloquerait la suite :
+    # aucun patch, et la raison dit quelle valeur reporter dans Git.
+    apps = FakeAppsV1(make_deployment(labels=FLUX))
+    action = run(apps)
+    assert apps.patches == []
+    assert action["status"] == "skipped"
+    assert "Flux" in action["reason"]
+    assert "demo-app: 128Mi -> 192Mi" in action["reason"]
+    assert (action["from"], action["to"]) == ("128Mi", "192Mi")
+
+
+def test_flux_managed_deployment_still_allows_dry_run():
+    apps = FakeAppsV1(make_deployment(labels=FLUX))
+    action = run(apps, config=AutohealConfig(enabled=True, dry_run=True))
+    assert action["status"] == "dry-run"
+    assert apps.patches[0]["dry_run"] == "All"
+
+
+def test_flux_dry_run_says_where_to_fix():
+    # Le mode par défaut sous Flux est le dry-run : la raison doit déjà dire
+    # quelle valeur reporter dans Git.
+    apps = FakeAppsV1(make_deployment(labels=FLUX))
+    action = run(apps, config=AutohealConfig(enabled=True, dry_run=True))
+    assert "Flux" in action["reason"]
+    assert "demo-app: 128Mi -> 192Mi" in action["reason"]
+
+
+def test_dry_run_without_flux_keeps_the_plain_reason():
+    apps = FakeAppsV1(make_deployment())
+    action = run(apps, config=AutohealConfig(enabled=True, dry_run=True))
+    assert "Flux" not in action["reason"]
 
 
 def test_cap_reached_skips():
