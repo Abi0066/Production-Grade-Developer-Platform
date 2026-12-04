@@ -39,7 +39,7 @@ spec:
           # imagePullPolicy: Never est indispensable : sans lui, le kubelet
           # tente de tirer l'image depuis un registre distant et échoue
           # (ErrImagePull) puisque l'image n'existe que localement.
-          image: ghcr.io/abi0066/k8s-aiops-demo-app:sha-cc86c56
+          image: ghcr.io/abi0066/k8s-aiops-demo-app:sha-13d3d2e
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
