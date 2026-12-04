@@ -9,14 +9,20 @@
 # propose la mise à jour du digest chaque semaine (.github/dependabot.yml).
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
-# Le digest ci-dessus embarque encore libzstd1 1.5.7+dfsg-1, qui porte
-# CVE-2026-124851 (HIGH, corrigée en amont). On installe explicitement la
-# version corrigée au lieu d'ignorer la CVE ou de désactiver la règle : le
-# scan Trivy reste bloquant. À retirer dès que l'image de base embarque le
-# correctif — Dependabot proposera alors un nouveau digest.
+# Le digest ci-dessus embarque encore des paquets vulnérables, corrigés en
+# amont par Debian (HIGH) :
+#   - libzstd1 1.5.7+dfsg-1 : CVE-2026-124851 ;
+#   - OpenSSL 3.5.9-1~deb13u1 : CVE-2026-107494 et CVE-2026-124709.
+# On installe explicitement les versions corrigées au lieu d'ignorer les CVE
+# ou de désactiver la règle : le scan Trivy reste bloquant. À retirer dès que
+# l'image de base embarque les correctifs — Dependabot proposera alors un
+# nouveau digest.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libzstd1=1.5.7+dfsg-1+deb13u1 \
+        libssl3t64=3.5.10-1~deb13u1 \
+        openssl=3.5.10-1~deb13u1 \
+        openssl-provider-legacy=3.5.10-1~deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 
 # PYTHONUNBUFFERED : les logs sortent immédiatement, sans attendre qu'un

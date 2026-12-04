@@ -25,6 +25,10 @@ projet suit [SemVer](https://semver.org/lang/fr/) à partir de la v1.0.0.
   déployée par Flux. L'image poussée est désormais exactement celle scannée.
 
 ### Sécurité
+- Les images de l'application et de l'agent installent OpenSSL
+  `3.5.10-1~deb13u1`, qui corrige CVE-2026-107494 et CVE-2026-124709 (HIGH).
+  L'image de base épinglée embarque encore la 3.5.9 ; l'épinglage sera
+  retiré quand Dependabot proposera un digest corrigé.
 - Le mot de passe admin Grafana n'est plus `admin` en clair dans le manifest :
   il vient du Secret `aiops-grafana-admin`, créé par
   `scripts/ensure-secrets.sh` — ex-`ensure-webhook-token.sh`, renommé parce
