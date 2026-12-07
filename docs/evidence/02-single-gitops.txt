@@ -1,0 +1,152 @@
+# Phase 2a — un seul cluster, un seul GitOps
+# Capturé le 2026-12-07 12:40 UTC sur Fedora, Podman sans root, kind.
+
+## 1. Révision déployée
+$ git rev-parse --short HEAD; git rev-parse --abbrev-ref HEAD
+4472bc7
+phase-2a-single-gitops
+
+$ kubectl --context kind-platform -n argocd get application root -o jsonpath='{.spec.source.targetRevision} {.status.sync.revision}{"\n"}'
+phase-2a-single-gitops 4472bc71cae7190f3d84891f6750620fbc29ade8
+
+## 2. Amorçage : make up GITOPS_REVISION=phase-2a-single-gitops (extrait du journal)
+$ grep -A8 '^NAME *SYNC STATUS' /tmp/claude-1000/s/065660283857/scratchpad/make-up-2a.log | tail -9
+NAME            SYNC STATUS   HEALTH STATUS
+aiops           Synced        Healthy
+argo-rollouts   Synced        Healthy
+demo-app        Synced        Healthy
+ingress-nginx   Synced        Healthy
+observability   Synced        Healthy
+orders-api      Synced        Healthy
+root            Synced        Healthy
+
+
+Le script a ensuite échoué en sortie (« rm: cannot remove '/tmp/tmp.K2G1MRWUWh' »,
+exit=2) : trap RETURN redéclenché à la fin de main(). Corrigé dans le commit 4472bc7.
+L'ingress ne répondait pas : contrôleur placé sur un worker. Corrigé dans 2d8dd20.
+
+## 3. Applications Argo CD (toutes Synced + Healthy)
+$ kubectl --context kind-platform -n argocd get applications.argoproj.io
+NAME            SYNC STATUS   HEALTH STATUS
+aiops           Synced        Healthy
+argo-rollouts   Synced        Healthy
+demo-app        Synced        Healthy
+ingress-nginx   Synced        Healthy
+observability   Synced        Healthy
+orders-api      Synced        Healthy
+root            Synced        Healthy
+
+## 4. Nœuds et placement de l'ingress
+$ kubectl --context kind-platform get nodes -L ingress-ready
+NAME                     STATUS   ROLES           AGE   VERSION   INGRESS-READY
+platform-control-plane   Ready    control-plane   27m   v1.37.0   true
+platform-worker          Ready    <none>          27m   v1.37.0   
+platform-worker2         Ready    <none>          27m   v1.37.0   
+
+$ kubectl --context kind-platform -n ingress-nginx get pods -o wide
+NAME                                        READY   STATUS    RESTARTS   AGE    IP           NODE                     NOMINATED NODE   READINESS GATES
+ingress-nginx-controller-575c4d8bc6-fmkrj   1/1     Running   0          103s   10.244.0.5   platform-control-plane   <none>           <none>
+
+$ kubectl --context kind-platform -n ingress-nginx get svc ingress-nginx-controller -o jsonpath='{.spec.type}{"\n"}'
+NodePort
+
+$ for i in 1 2 3 4 5; do curl -s -o /dev/null -D - -H 'Host: orders.local' http://127.0.0.1:8080/api/orders | tr -d '\r' | awk 'NR==1 || tolower($1)=="x-app-version:"' | paste -sd' '; done
+HTTP/1.1 200 OK X-App-Version: v2
+HTTP/1.1 200 OK X-App-Version: v2
+HTTP/1.1 200 OK X-App-Version: v2
+HTTP/1.1 200 OK X-App-Version: v2
+HTTP/1.1 200 OK X-App-Version: v2
+
+## 5. Images (tags immuables)
+$ kubectl --context kind-platform get pods -A -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | grep -E 'ghcr.io/abi0066' | sort -u
+ghcr.io/abi0066/k8s-aiops-agent:sha-13d3d2e
+ghcr.io/abi0066/k8s-aiops-demo-app:sha-13d3d2e
+ghcr.io/abi0066/orders-api:sha-d0e567011bb4ae4766b70bb7c8eb8522c49ecbb4
+
+## 6. Démo OOMKill : make demo-oom (extrait du journal)
+$ grep -E 'Exit Code|Restart Count|OOM simulé|Reason:' /tmp/claude-1000/s/065660283857/scratchpad/demo-oom.log
+      Reason:       OOMKilled
+      Exit Code:    137
+    Restart Count:  1
+2026-12-07 12:38:57,500 WARNING [demo-app] OOM simulé sur /oom — allocation de 120 Mio
+
+## 7. Diagnostic de l'agent (dernière ligne ANALYSIS_RESULT)
+$ kubectl --context kind-platform -n aiops logs deploy/aiops-agent --since=2h | grep ANALYSIS_RESULT | grep DemoAppOOMKilled | tail -1 | sed 's/^.*ANALYSIS_RESULT //' | jq '{timestamp, alertname, pod, verdict, remediation, llm_ok, duration_s}'
+{
+  "timestamp": "2026-12-07T12:39:25.060254+00:00",
+  "alertname": "DemoAppOOMKilled",
+  "pod": "demo-app-7cd49bc64d-kk9ht",
+  "verdict": {
+    "code": "OOMKilled",
+    "cause": "Le kernel a tué le conteneur car il a dépassé sa limite de mémoire (OOMKilled).",
+    "evidence": "reason=OOMKilled, exitCode=137, signal=None",
+    "confidence": "high",
+    "recommended_action": "Augmenter la limite de mémoire (resources.limits.memory) du conteneur, ou réduire la consommation de l'application."
+  },
+  "remediation": {
+    "type": "increase_memory_limit",
+    "status": "dry-run",
+    "reason": "accepté par le serveur d'API, rien n'a été modifié",
+    "deployment": "demo-app",
+    "container": "demo-app",
+    "from": "128Mi",
+    "to": "192Mi"
+  },
+  "llm_ok": true,
+  "duration_s": 12.92
+}
+
+$ kubectl --context kind-platform -n aiops logs deploy/aiops-agent --since=2h | grep ANALYSIS_RESULT | grep DemoAppOOMKilled | tail -1 | sed 's/^.*ANALYSIS_RESULT //' | jq -r .analysis | fold -s -w 100
+La cause racine de l'incident est que le conteneur de l'application demo-app a été tué par le 
+kernel Kubernetes en raison d'un dépassement de la limite de mémoire (OOMKilled). La preuve 
+déterminante de cette cause est le message d'erreur indiquant une raison d'arrêt 'OOMKilled' et un 
+code de sortie '137'. L'action corrective recommandée est d'augmenter la limite de mémoire du 
+conteneur en modifiant la configuration du Deployment demo-app pour allouer plus de mémoire.
+
+Le patch est en dry-run (AUTOHEAL_DRY_RUN=true) : rien n'a été modifié.
+L'agent déployé est encore sha-13d3d2e, dont la garde date de Flux : il ne
+reconnaît pas un Deployment géré par Argo CD et tente le patch. Avec une image
+qui contient le commit a5e2043, il refusera ce patch (correction à faire dans
+Git). Cette image arrive par le bump du tag, après publication par images-release.
+
+## 8. Mémoire
+$ free -h
+               total        used        free      shared  buff/cache   available
+Mem:            30Gi        12Gi       532Mi       1.1Gi        19Gi        18Gi
+Swap:          8.0Gi       3.3Mi       8.0Gi
+
+$ podman stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.MemPerc}}' platform-control-plane platform-worker platform-worker2
+platform-control-plane 1.531GB / 33.2GB 4.61%
+platform-worker 929.6MB / 33.2GB 2.80%
+platform-worker2 1.266GB / 33.2GB 3.81%
+
+$ kubectl --context kind-platform -n aiops exec deploy/ollama -c ollama -- ollama list
+NAME                ID              SIZE      MODIFIED       
+qwen2.5-coder:7b    dae161e27b0e    4.7 GB    19 minutes ago    
+
+$ kubectl --context kind-platform -n aiops exec deploy/ollama -c ollama -- ollama ps
+NAME                ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL              
+qwen2.5-coder:7b    dae161e27b0e    4.8 GB    100% GPU     4096       llamacpp    3 minutes from now    
+
+$ kubectl --context kind-platform top nodes
+error: Metrics API not available
+
+metrics-server n'est pas déployé : la mesure par nœud vient de podman stats.
+
+## 9. CI
+$ gh pr checks 4 --repo Abi0066/Production-Grade-Developer-Platform
+images (agent)	pass	37s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47821367579/job/146636443901	
+images (app)	pass	34s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47821367579/job/146636443770	
+test	pass	20s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47821367443/job/146636443539	
+validate	pass	50s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47821367579/job/146636443491	
+
+$ gh run view 47821589950 --repo Abi0066/Production-Grade-Developer-Platform --json jobs --jq '.jobs[] | "\(.name) \(.conclusion)"'
+build (agent, ghcr.io/abi0066/k8s-aiops-agent) cancelled
+build (app, ghcr.io/abi0066/k8s-aiops-demo-app) failure
+
+$ gh run view 47821589950 --repo Abi0066/Production-Grade-Developer-Platform --log-failed | grep -o 'error from registry: .*' | head -1
+error from registry: permission_denied: write_package
+
+images-release : build et scan Trivy OK, publication refusée par GHCR. Les paquets
+k8s-aiops-agent et k8s-aiops-demo-app doivent donner le rôle Write à ce dépôt
+(Package settings > Manage Actions access).
