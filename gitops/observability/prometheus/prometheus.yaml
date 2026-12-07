@@ -2,7 +2,7 @@
 #
 # Prometheus « vanilla » (image officielle), pas le chart Helm ni le
 # Prometheus Operator. Toute la configuration est dans des ConfigMap versionnés
-# dans monitoring/prometheus/.
+# dans gitops/observability/prometheus/.
 ---
 # ServiceAccount de Prometheus : il a besoin de lire l'API Kubernetes pour la
 # découverte de services (kubernetes_sd_configs).
@@ -47,9 +47,9 @@ subjects:
 ---
 # Les ConfigMaps prometheus-config et prometheus-rules ne sont PAS définis ici.
 # kustomize les génère depuis les fichiers sources (configMapGenerator de
-# monitoring/kustomization.yaml) :
-#   monitoring/prometheus/config.yaml         -> prometheus-config (clé prometheus.yml)
-#   monitoring/prometheus/rules/alerts.yaml  -> prometheus-rules (clé alerts.yaml)
+# gitops/observability/kustomization.yaml) :
+#   gitops/observability/prometheus/config.yaml         -> prometheus-config (clé prometheus.yml)
+#   gitops/observability/prometheus/rules/alerts.yaml  -> prometheus-rules (clé alerts.yaml)
 #
 # Pourquoi ? Parce que la configuration Prometheus est longue et commentée.
 # La garder dans un fichier .yaml à part permet de la lire, la versionner et

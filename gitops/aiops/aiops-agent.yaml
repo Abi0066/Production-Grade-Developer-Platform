@@ -154,7 +154,7 @@ spec:
             - name: PROMETHEUS_URL
               value: "http://prometheus.aiops.svc.cluster.local:9090"
             # Le modèle est déclaré une seule fois, dans la ConfigMap
-            # d'Ollama (manifests/ollama.yaml) : l'initContainer d'Ollama
+            # d'Ollama (gitops/aiops/ollama.yaml) : l'initContainer d'Ollama
             # télécharge exactement celui que l'agent va appeler.
             - name: OLLAMA_MODEL
               valueFrom:
@@ -177,8 +177,8 @@ spec:
             # démarre même si le Secret n'existe pas encore, et /webhook
             # répond 503 avec un message explicite, au lieu de laisser le pod
             # en CreateContainerConfigError. Le Secret est créé par
-            # scripts/ensure-secrets.sh (appelé par cluster-up et
-            # gitops-up), jamais versionné.
+            # bootstrap/ensure-secrets.sh (appelé par bootstrap/up.sh),
+            # jamais versionné.
             - name: WEBHOOK_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -189,12 +189,12 @@ spec:
             # désactivée. Ici elle est activée en DRY-RUN : l'agent envoie
             # son patch avec dryRun=All, le serveur d'API le valide (droits,
             # schéma) sans rien enregistrer, et l'agent journalise ce qu'il
-            # AURAIT fait. Passer en mode réel est une décision humaine :
-            #   kubectl -n aiops set env deploy/aiops-agent AUTOHEAL_DRY_RUN=false
-            # Sous Flux (make gitops-up), cette commande serait annulée à la
-            # réconciliation suivante, et l'agent refuse de toute façon de
-            # patcher un Deployment géré par Flux (voir remediation.py) :
-            # en GitOps, la correction se reporte dans Git.
+            # AURAIT fait. Passer en mode réel est une décision humaine, prise
+            # dans Git (AUTOHEAL_DRY_RUN ci-dessous, par une PR) : un
+            # `kubectl set env` serait annulé par le selfHeal d'Argo CD. De
+            # toute façon, l'agent refuse de patcher un Deployment géré par
+            # Argo CD (annotation argocd.argoproj.io/tracking-id, voir
+            # remediation.py) : en GitOps, la correction se reporte dans Git.
             - name: AUTOHEAL_ENABLED
               value: "true"
             - name: AUTOHEAL_DRY_RUN

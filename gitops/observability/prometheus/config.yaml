@@ -35,7 +35,7 @@ global:
 # panne réseau déclencherait une rafale d'appels HTTP à analyser.
 #
 # La configuration d'Alertmanager (route + receivers) est dans
-# monitoring/alertmanager/alertmanager.yaml. C'est là qu'on filtre les
+# gitops/observability/alertmanager/alertmanager.yaml. C'est là qu'on filtre les
 # alertes qui nous intéressent : le filtrage se fait sur les labels de
 # l'alerte (namespace, severity), disponibles côté Alertmanager mais pas
 # côté Prometheus au moment du relabeling.

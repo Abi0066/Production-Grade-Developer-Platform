@@ -61,7 +61,7 @@ route:
 
 receivers:
   # Le receiver principal : notre agent IA, joint par son Service
-  # Kubernetes (manifests/aiops-agent.yaml). Si l'agent est indisponible,
+  # Kubernetes (gitops/aiops/aiops-agent.yaml). Si l'agent est indisponible,
   # Alertmanager journalise l'échec et réessaie.
   - name: aiops-agent
     webhook_configs:
@@ -75,7 +75,7 @@ receivers:
         # cluster pourrait forger une alerte et déclencher une analyse — voire
         # un patch de Deployment via l'auto-guérison. Le fichier est monté
         # depuis le Secret `aiops-webhook-token`, créé une fois par
-        # scripts/ensure-secrets.sh.
+        # bootstrap/ensure-secrets.sh.
         #
         # Le Secret est monté en `optional: false` : sans lui, Alertmanager
         # reste Pending au lieu de démarrer avec une configuration invalide.
@@ -94,7 +94,7 @@ receivers:
 # `equal` exige que les deux alertes aient la même valeur pour ces labels.
 # Un label absent des deux côtés compte comme égal : DemoAppDown et
 # DemoAppHighLatency n'ont pas de label `pod`, mais doivent toutes deux
-# porter `namespace` (voir monitoring/prometheus/tests/alerts_test.yaml).
+# porter `namespace` (voir gitops/observability/prometheus/tests/alerts_test.yaml).
 inhibit_rules:
   - source_matchers:
       - alertname="DemoAppDown"

@@ -1,7 +1,7 @@
 # Kustomization du monitoring : kube-state-metrics, Prometheus, Alertmanager
 # et Grafana, avec leurs ConfigMaps.
 #
-# Assemblé avec manifests/ dans deploy/kustomization.yaml. Un manifest absent
+# Déployé par l'application Argo CD `observability`. Un manifest absent
 # de cette liste n'est ni déployé ni validé par `make validate`.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

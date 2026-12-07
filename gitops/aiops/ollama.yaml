@@ -18,7 +18,7 @@
 # 0. ConfigMap — le modèle utilisé
 # ---------------------------------------------------------------------------
 # Déclaré une seule fois : l'initContainer ci-dessous le télécharge, et
-# l'agent (manifests/aiops-agent.yaml) lit la même clé pour l'appeler.
+# l'agent (gitops/aiops/aiops-agent.yaml) lit la même clé pour l'appeler.
 # Changer de modèle = changer cette valeur, puis redémarrer les deux
 # Deployments.
 apiVersion: v1

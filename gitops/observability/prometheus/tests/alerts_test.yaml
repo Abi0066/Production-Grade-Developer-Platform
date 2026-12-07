@@ -1,6 +1,6 @@
 # Tests unitaires des règles d'alerte, exécutés par promtool :
 #
-#   promtool test rules monitoring/prometheus/tests/alerts_test.yaml
+#   promtool test rules gitops/observability/prometheus/tests/alerts_test.yaml
 #
 # promtool rejoue des séries temporelles fictives, évalue les règles comme le
 # ferait Prometheus, et compare les alertes obtenues à celles attendues

@@ -4,8 +4,8 @@
 # entre elles, puis les envoie au receiver configuré (notre agent IA).
 ---
 # La ConfigMap alertmanager-config n'est PAS définie ici : kustomize la génère
-# depuis monitoring/alertmanager/alertmanager.yaml (configMapGenerator de
-# monitoring/kustomization.yaml). Même approche que pour la configuration
+# depuis gitops/observability/alertmanager/alertmanager.yaml (configMapGenerator de
+# gitops/observability/kustomization.yaml). Même approche que pour la configuration
 # Prometheus — on garde la config dans un fichier séparé, lisible et commenté.
 #
 apiVersion: apps/v1
@@ -26,7 +26,7 @@ spec:
       labels:
         app: alertmanager
     spec:
-      # Même durcissement que Prometheus (voir monitoring/prometheus/
+      # Même durcissement que Prometheus (voir gitops/observability/prometheus/
       # prometheus.yaml) : l'image tourne sous `nobody` et n'écrit que dans
       # son volume de données /alertmanager (silences, état des envois).
       securityContext:
@@ -95,7 +95,7 @@ spec:
         # refuserait de charger sa configuration (credentials_file absent).
         # Rester Pending avec l'événement « secret not found » est plus clair
         # qu'un CrashLoopBackOff. Le Secret est créé par
-        # scripts/ensure-secrets.sh avant tout apply.
+        # bootstrap/ensure-secrets.sh avant tout apply.
         - name: webhook-token
           secret:
             secretName: aiops-webhook-token

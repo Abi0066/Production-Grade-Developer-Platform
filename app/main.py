@@ -195,7 +195,7 @@ def metrics():
     """Expose les métriques au format texte Prometheus.
 
     Prometheus scrape cette URL périodiquement (configuré dans
-    monitoring/prometheus/config.yaml).
+    gitops/observability/prometheus/config.yaml).
     """
     return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 

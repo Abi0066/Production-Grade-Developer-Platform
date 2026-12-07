@@ -72,7 +72,7 @@ spec:
               value: "Viewer"
             # Mot de passe admin : aucune valeur par défaut dans un dépôt
             # public. Le Secret est créé une fois par
-            # scripts/ensure-secrets.sh (comme le jeton du webhook) ;
+            # bootstrap/ensure-secrets.sh (comme le jeton du webhook) ;
             # `make grafana-password` l'affiche en local.
             # `optional: false` : sans Secret, le pod refuse de démarrer
             # plutôt que de retomber sur le mot de passe par défaut de Grafana.

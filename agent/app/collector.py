@@ -583,7 +583,7 @@ async def collect_events(
 # namespace (Prometheus, Grafana, Ollama...) et masquer le coupable.
 #
 # `container_memory_working_set_bytes` vient du job `kubernetes-cadvisor`
-# (voir monitoring/prometheus/config.yaml). C'est la mémoire que le kernel
+# (voir gitops/observability/prometheus/config.yaml). C'est la mémoire que le kernel
 # compare à la limite : son pic sur 15 minutes, rapproché de
 # `memory_limit_bytes`, distingue un OOM d'un SIGKILL d'une autre origine.
 # `container!=""` écarte la série agrégée au niveau du pod.

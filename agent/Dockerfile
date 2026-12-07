@@ -57,7 +57,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # ---------------------------------------------------------------------------
 COPY app/ ./app/
 
-# UID numérique : `runAsNonRoot: true` (voir manifests/aiops-agent.yaml)
+# UID numérique : `runAsNonRoot: true` (voir gitops/aiops/aiops-agent.yaml)
 # exige que le kubelet puisse vérifier que l'utilisateur n'est pas root.
 USER 1000:1000
 
