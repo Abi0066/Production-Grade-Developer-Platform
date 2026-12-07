@@ -1,7 +1,7 @@
-# Makefile — Point d'entrée unique du projet K8s AI Ops Agent.
+# Makefile — Point d'entrée unique de la plateforme.
 #
-# Le Makefile liste les actions possibles ; la logique vit dans scripts/*.sh.
-# Ce découpage a deux avantages :
+# Le Makefile liste les actions possibles ; la logique vit dans bootstrap/*.sh
+# et scripts/*.sh. Ce découpage a deux avantages :
 #   - le Makefile reste lisible d'un coup d'œil (c'est le "menu" du projet) ;
 #   - les scripts sont réutilisables tels quels, par un recruteur qui n'a pas
 #     `make` installé, ou depuis un README.
@@ -11,55 +11,41 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-CLUSTER_NAME ?= k8s-aiops
+CLUSTER_NAME ?= platform
 NAMESPACE    ?= aiops
 
-.PHONY: help setup cluster-up cluster-down build demo-crash demo-oom \
-        status logs ports clean-images agent-logs agent-health test lint validate \
-        gitops-up gitops-sync gitops-status last-analysis grafana-password
+.PHONY: help setup up down build demo-crash demo-oom status apps logs ports \
+        clean-images agent-logs agent-health test lint validate last-analysis \
+        grafana-password argocd-password
 
 ## help : affiche cette aide
 help:
 	@echo ""
-	@echo "  K8s AI Ops Agent — cibles disponibles"
+	@echo "  Production-Grade Developer Platform — cibles disponibles"
 	@echo ""
-	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/^## /  /' | awk -F' : ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/^## /  /' | awk -F' : ' '{printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
 	@echo ""
 	@echo "  Démarrage rapide :"
 	@echo "    make setup        # installe kind + kubectl"
-	@echo "    make build        # construit les images"
-	@echo "    make cluster-up   # crée le cluster, y charge les images, déploie tout"
-	@echo "      ou make gitops-up  # idem, mais c'est Flux qui déploie depuis Git"
-	@echo "    make demo-crash   # provoque un incident de démonstration"
+	@echo "    make up           # crée le cluster ; Argo CD déploie tout depuis Git"
+	@echo "    make apps         # état des applications Argo CD"
+	@echo "    make demo-oom     # provoque un OOMKill et affiche le diagnostic de l'agent"
 	@echo ""
 
 ## setup : installe kind et kubectl dans ~/.local/bin (sans root)
 setup:
-	@./scripts/setup.sh
+	@./bootstrap/setup.sh
 
-## cluster-up : crée le cluster kind et déploie les étapes 1 à 4
-cluster-up:
-	@./scripts/cluster-up.sh
+## up : crée le cluster kind, installe Argo CD et lui confie le déploiement
+# Argo CD suit main. Pour tester une branche poussée avant sa fusion :
+#   make up GITOPS_REVISION=ma-branche
+# make transmet la variable au script par l'environnement.
+up:
+	@./bootstrap/up.sh
 
-## gitops-up : comme cluster-up, mais Flux déploie la stack depuis Git
-# Pour suivre un fork ou une branche :
-#   make gitops-up GITOPS_REPO_URL=https://github.com/<vous>/k8s-aiops-agent \
-#                  GITOPS_BRANCH=ma-branche
-# make transmet ces variables au script par l'environnement.
-gitops-up:
-	@./scripts/gitops.sh up
-
-## gitops-sync : force Flux à appliquer le dernier commit, sans attendre
-gitops-sync:
-	@./scripts/gitops.sh sync
-
-## gitops-status : état de la synchronisation Flux (révision appliquée)
-gitops-status:
-	@./scripts/gitops.sh status
-
-## cluster-down : détruit le cluster et nettoie les ressources
-cluster-down:
-	@./scripts/cluster-down.sh
+## down : détruit le cluster et nettoie les ressources
+down:
+	@./bootstrap/down.sh
 
 ## build : construit les images (et les recharge si le cluster existe)
 build:
@@ -83,6 +69,15 @@ status:
 	@echo ""
 	@echo "--- Services ---"
 	@kubectl -n $(NAMESPACE) get svc
+
+## apps : état des applications Argo CD (synchronisation et santé)
+apps:
+	@kubectl -n argocd get applications.argoproj.io
+
+## argocd-password : mot de passe admin initial d'Argo CD (local uniquement)
+argocd-password:
+	@kubectl -n argocd get secret argocd-initial-admin-secret \
+		-o jsonpath='{.data.password}' | base64 -d; echo
 
 ## logs : logs de tous les pods du namespace
 logs:
@@ -109,16 +104,19 @@ last-analysis:
 
 ## grafana-password : affiche le mot de passe admin Grafana (local uniquement)
 # Le mot de passe vit dans un Secret, jamais dans Git. Cette cible existe pour
-# que `make cluster-up` reste utilisable sans fouiller l'API Kubernetes.
+# que `make up` reste utilisable sans fouiller l'API Kubernetes.
 grafana-password:
 	@kubectl -n $(NAMESPACE) get secret aiops-grafana-admin \
 		-o jsonpath='{.data.password}' | base64 -d; echo
 
 ## ports : affiche les URL d'accès aux services
 ports:
+	@echo "  orders-api  : curl -H 'Host: orders.local' http://localhost:8080/api/orders"
 	@echo "  Application : http://localhost:30090/health"
 	@echo "  Prometheus  : http://localhost:30093"
-	@echo "  Grafana     : http://localhost:30094  (admin / admin)"
+	@echo "  Grafana     : http://localhost:30094  (admin / make grafana-password)"
+	@echo "  Argo CD     : kubectl -n argocd port-forward svc/argocd-server 8081:443"
+	@echo "                puis https://localhost:8081  (admin / make argocd-password)"
 	@echo ""
 	@echo "  L'agent IA n'est PAS exposé sur l'hôte : il est interne au cluster."
 	@echo "  Pour l'atteindre :"
@@ -141,6 +139,6 @@ lint:
 validate:
 	@./scripts/validate.sh
 
-## clean-images : comme cluster-down, et supprime aussi les images du projet
+## clean-images : comme down, et supprime aussi les images du projet
 clean-images:
-	@./scripts/cluster-down.sh --images
+	@./bootstrap/down.sh --images

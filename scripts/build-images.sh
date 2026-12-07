@@ -7,15 +7,16 @@
 #   2. kind load    -> copie l'image dans le runtime containerd du nœud kind
 #
 # Sur un cluster réel (EKS), l'étape 2 disparaît : l'image est poussée vers un
-# registre (ECR) et le kubelet la tire. Même en GitOps (étape 5), Flux ne
-# déploie que les manifests : les images restent construites et chargées ici.
+# registre (ECR) et le kubelet la tire. Argo CD ne déploie que les
+# manifests : pour essayer une image avant sa publication, on la construit et
+# la charge ici.
 #
 # Si le cluster n'existe pas encore, les images sont seulement construites :
-# cluster-up.sh (ou gitops.sh) les chargera en créant le cluster.
+# bootstrap/up.sh les chargera en créant le cluster.
 #
 set -euo pipefail
-# shellcheck source=scripts/lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=bootstrap/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib.sh"
 cd "$REPO_ROOT"
 
 detect_runtime
@@ -71,7 +72,7 @@ done
 # ---------------------------------------------------------------------------
 if ! cluster_exists; then
     log "Le cluster '$CLUSTER_NAME' n'existe pas encore : les images sont"
-    log "construites, 'make cluster-up' ou 'make gitops-up' les chargera."
+    log "construites, 'make up' les chargera."
     exit 0
 fi
 
@@ -88,7 +89,7 @@ done
 for deployment in demo-app aiops-agent; do
     kubectl --context "kind-$CLUSTER_NAME" -n "$NAMESPACE" \
         rollout restart "deployment/$deployment" 2>/dev/null \
-        || warn "Le deployment $deployment n'existe pas encore (make cluster-up)."
+        || warn "Le deployment $deployment n'existe pas encore (make up)."
 done
 
 echo

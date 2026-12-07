@@ -182,7 +182,7 @@ print_access() {
     log "orders-api  : curl -H 'Host: orders.local' http://localhost:8080/api/orders"
     log "Application : http://localhost:30090/health"
     log "Prometheus  : http://localhost:30093"
-    log "Grafana     : http://localhost:30094  (admin / admin)"
+    log "Grafana     : http://localhost:30094  (admin / make grafana-password)"
     log
     log "Agent IA        :  kubectl -n $NAMESPACE port-forward svc/aiops-agent 8080"
     log

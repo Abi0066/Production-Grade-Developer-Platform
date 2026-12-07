@@ -10,8 +10,8 @@
 # Usage : ./scripts/last-analysis.sh [fenêtre]
 #   fenêtre : durée remontée dans les logs (défaut 30m, syntaxe kubectl)
 set -euo pipefail
-# shellcheck source=scripts/lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=bootstrap/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib.sh"
 
 WINDOW="${1:-30m}"
 LINE=$(kubectl -n "$NAMESPACE" logs deploy/aiops-agent --since="$WINDOW" 2>/dev/null \

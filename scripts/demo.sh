@@ -11,8 +11,8 @@
 # diagnostic.
 #
 set -euo pipefail
-# shellcheck source=scripts/lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=bootstrap/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib.sh"
 
 APP_URL="http://localhost:30090"
 SCENARIO="${1:-crash}"
