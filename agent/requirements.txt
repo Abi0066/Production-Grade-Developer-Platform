@@ -10,8 +10,8 @@
 # kubernetes   : client officiel de l'API Kubernetes (version Async).
 # pydantic     : modèles de validation du payload Alertmanager.
 
-fastapi==0.165.0
-uvicorn[standard]==0.54.0
-httpx==0.28.1
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+httpx==0.29.0
 kubernetes==37.0.3
 pydantic==2.14.4
