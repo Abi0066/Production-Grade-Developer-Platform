@@ -7,7 +7,7 @@
 # Evidence lands in docs/evidence/06..08-*.txt. Requires the ArgoCD Application
 # (gitops/applications/orders-api.yaml) and a pushable origin.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH"
 
 EV=docs/evidence
@@ -38,8 +38,7 @@ app_state() { # sync / revision / health as seen by ArgoCD
 }
 
 traffic_sample() {
-  local i
-  for i in $(seq 1 20); do
+  for _ in $(seq 1 20); do
     curl -s -o /dev/null -D - -H 'Host: orders.local' --max-time 3 \
       "http://127.0.0.1:8080/api/orders" 2>/dev/null \
       | tr -d '\r' | awk 'tolower($1)=="x-app-version:" {print $2}'
@@ -77,4 +76,4 @@ settle 30
   echo "=== trafic (attendu 100% v2) ==="; traffic_sample; } | tee "$EV/08-argocd-reverted.txt"
 
 hr "evidence written to $EV/"
-ls -1 "$EV" | tail -4
+find "$EV" -maxdepth 1 -type f -printf "%f\n" | sort | tail -4

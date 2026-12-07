@@ -10,7 +10,7 @@
 # Everything it prints is also written to docs/evidence/, which is what the
 # README links to.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH"
 
 EV=docs/evidence
@@ -42,8 +42,7 @@ wait_phase() { # wait_phase <Phase> <seconds>
 }
 
 traffic_sample() { # 20 requests through the ingress, count X-App-Version
-  local i
-  for i in $(seq 1 20); do
+  for _ in $(seq 1 20); do
     curl -s -o /dev/null -D - -H 'Host: orders.local' --max-time 3 \
       "http://127.0.0.1:8080/api/orders" 2>/dev/null \
       | tr -d '\r' | awk 'tolower($1)=="x-app-version:" {print $2}'
