@@ -1,0 +1,83 @@
+# Dependabot — une PR par mise à jour, une fois par semaine.
+#
+# Pourquoi ce fichier existe : les dépendances épinglées ne vieillissent pas
+# toutes seules. Un requirements.txt figé et une image épinglée par digest
+# deviennent vulnérables en silence ; Dependabot propose la mise à jour, la CI
+# dit si elle est sûre, et le CHANGELOG garde la trace.
+#
+# Les images de base sont épinglées par digest (voir app/Dockerfile et
+# agent/Dockerfile). L'écosystème "docker" met à jour le tag ET le digest :
+# c'est ce qui évite le piège « épinglé pour toujours, vulnérable pour
+# toujours ».
+version: 2
+
+updates:
+  # --- Dépendances Python --------------------------------------------------
+  - package-ecosystem: pip
+    directory: "/agent"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    # Un seul groupe : les paquets d'un même dossier évoluent ensemble.
+    # Sans cela, Dependabot ouvre une PR par paquet et l'ordre de merge peut
+    # créer des incompatibilités (ex. kubernetes 37 exige pydantic >= 2.14.2).
+    groups:
+      agent-python:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: "/app"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      app-python:
+        patterns: ["*"]
+
+  # --- Images de base ------------------------------------------------------
+  - package-ecosystem: docker
+    directory: "/app"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: docker
+    directory: "/agent"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+
+  # --- Actions GitHub (les tags des `uses:` bougent aussi) -----------------
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(ci)"
+    # Les actions sont indépendantes : les regrouper évite cinq PR et cinq
+    # cycles de CI pour une même intention.
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # --- Providers Terraform -------------------------------------------------
+  # Les providers sont verrouillés par .terraform.lock.hcl (versionné).
+  - package-ecosystem: terraform
+    directory: "/terraform/environments/dev"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      terraform-providers:
+        patterns: ["*"]

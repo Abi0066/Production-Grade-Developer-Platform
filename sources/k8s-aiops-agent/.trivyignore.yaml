@@ -1,0 +1,16 @@
+# Exceptions au scan de configuration Trivy (`make validate`, CI).
+#
+# Chaque entrée est limitée à un identifiant, un chemin et une date
+# d'expiration : une exception oubliée finit par casser la CI, ce qui force à
+# la réexaminer au lieu de la laisser vieillir.
+misconfigurations:
+  - id: KSV-0047
+    paths:
+      - monitoring/prometheus/prometheus.yaml
+    statement: >-
+      Prometheus scrape le kubelet via le proxy de l'API server, ce qui exige
+      la sous-ressource nodes/proxy. L'accès direct au kubelet sur :10250 a été
+      testé sur ce cluster : le kubelet de kind a authentication.webhook
+      désactivé, donc le token du ServiceAccount est rejeté (403 vérifié). Un
+      DaemonSet node-exporter supprimerait ce besoin.
+    expired_at: 2027-06-01

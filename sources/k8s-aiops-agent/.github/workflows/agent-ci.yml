@@ -1,0 +1,54 @@
+# CI de l'agent IA : lint + tests unitaires à chaque push et pull request.
+# Le lint couvre aussi l'application de démonstration (app/), qui suit la
+# même configuration ruff.
+#
+# Les tests n'ont besoin d'aucun cluster : Kubernetes, Prometheus et
+# Ollama sont remplacés par de faux clients. La CI reste donc rapide
+# (< 1 min) et ne dépend d'aucun service externe.
+
+name: agent-ci
+
+# Pas de filtre `paths:` : ce workflow est un check requis par le ruleset
+# `main-required-checks` (job `test`).
+# Voir le commentaire équivalent dans infra-ci.yml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+
+      # Même version que l'image Docker (python:3.12-slim).
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            agent/requirements.txt
+            agent/requirements-dev.txt
+
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt -r requirements-dev.txt -r ../app/requirements.txt
+
+      - name: Lint (ruff)
+        run: ruff check . ../app
+
+      - name: Tests (pytest)
+        run: pytest -q
+
+      # L'application de démonstration a son propre contrat (endpoints,
+      # métriques, /oom) et s'importe comme un module autonome : elle est donc
+      # testée depuis son propre dossier, pas depuis agent/.
+      - name: Tests (application de démonstration)
+        working-directory: app
+        run: python -m pytest -q
