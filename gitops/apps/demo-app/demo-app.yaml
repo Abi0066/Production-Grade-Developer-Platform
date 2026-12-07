@@ -35,11 +35,10 @@ spec:
           type: RuntimeDefault
       containers:
         - name: demo-app
-          # Tag local chargé dans le nœud kind via `make build`.
-          # imagePullPolicy: Never est indispensable : sans lui, le kubelet
-          # tente de tirer l'image depuis un registre distant et échoue
-          # (ErrImagePull) puisque l'image n'existe que localement.
-          image: ghcr.io/abi0066/k8s-aiops-demo-app:sha-13d3d2e
+          # Image publiée sur GHCR par images-release, tag immuable du commit.
+          # IfNotPresent : le nœud la tire une fois, ou utilise la copie
+          # chargée par `make build` pour travailler hors ligne.
+          image: ghcr.io/abi0066/k8s-aiops-demo-app:sha-dda4ea0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
