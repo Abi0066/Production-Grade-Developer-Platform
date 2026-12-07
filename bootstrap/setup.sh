@@ -10,7 +10,7 @@
 # soit utilisable sur une machine Fedora comme sur une Ubuntu, sans sudo.
 #
 set -euo pipefail
-# shellcheck source=scripts/lib.sh
+# shellcheck source=bootstrap/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
@@ -97,11 +97,11 @@ main() {
     # « Error » au lieu de « OOMKilled », et l'auto-guérison ne se déclenche pas.
     local inotify_instances
     inotify_instances=$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || echo 0)
-    if (( inotify_instances < 512 )); then
+    if (( inotify_instances < 1024 )); then
         warn "fs.inotify.max_user_instances vaut ${inotify_instances} — les OOMKill seront vus comme « Error »."
         warn "À exécuter avec les privilèges root :"
-        warn "    sudo sysctl -w fs.inotify.max_user_instances=512"
-        warn "    echo fs.inotify.max_user_instances=512 | sudo tee /etc/sysctl.d/99-kind.conf"
+        warn "    sudo sysctl -w fs.inotify.max_user_instances=1024"
+        warn "    echo fs.inotify.max_user_instances=1024 | sudo tee /etc/sysctl.d/99-kind.conf"
     else
         log "Limite inotify suffisante (${inotify_instances} instances)."
     fi

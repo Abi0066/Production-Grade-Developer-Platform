@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
-# cluster-down.sh — Détruit le cluster kind et nettoie les ressources locales.
+# down.sh — Détruit le cluster kind et nettoie les ressources locales.
 #
-# L'objectif de ce script est qu'un `make cluster-down` laisse la machine
+# L'objectif de ce script est qu'un `make down` laisse la machine
 # dans l'état où l'on avait tout démarré : pas de conteneur, pas de réseau,
 # pas de volume. Avec --images (make clean-images), les images construites
 # pour le projet sont aussi supprimées.
 #
 set -euo pipefail
-# shellcheck source=scripts/lib.sh
+# shellcheck source=bootstrap/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$REPO_ROOT"
 
@@ -57,4 +57,4 @@ echo
 log "Nettoyage terminé."
 log "Le cluster, le réseau et (optionnellement) les images du projet sont supprimés."
 log "Le modèle d'Ollama vivait dans un volume du cluster : il est supprimé avec"
-log "lui et sera retéléchargé (~9 Go) au prochain 'make cluster-up'."
+log "lui et sera retéléchargé (~5 Go) au prochain 'make up'."

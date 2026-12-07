@@ -12,11 +12,11 @@
 # qu'une fois. Les noms d'images, eux, sont lus dans les manifests : c'est là
 # qu'on change une version, et les scripts suivent sans rien modifier.
 
-CLUSTER_NAME="k8s-aiops"
+CLUSTER_NAME="platform"
 NAMESPACE="aiops"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Le préfixe des messages est le nom du script : [cluster-up], [setup]...
+# Le préfixe des messages est le nom du script : [up], [setup]...
 LOG_PREFIX="$(basename "$0" .sh)"
 log()  { printf '\033[0;36m[%s]\033[0m %s\n' "$LOG_PREFIX" "$*"; }
 warn() { printf '\033[0;33m[%s]\033[0m %s\n' "$LOG_PREFIX" "$*"; }
@@ -52,9 +52,9 @@ image_in() {
     awk '$1 == "image:" { print $2; exit }' "$REPO_ROOT/$1"
 }
 
-# Nos deux images, construites localement (registre localhost/).
-DEMO_APP_IMAGE="$(image_in manifests/demo-app.yaml)"
-AGENT_IMAGE="$(image_in manifests/aiops-agent.yaml)"
+# Nos deux images, publiées sur GHCR (ou construites localement par make build).
+DEMO_APP_IMAGE="$(image_in gitops/apps/demo-app/demo-app.yaml)"
+AGENT_IMAGE="$(image_in gitops/aiops/aiops-agent.yaml)"
 
 # Images publiques du cluster : toutes celles des manifests, sauf les nôtres.
 #
@@ -62,7 +62,7 @@ AGENT_IMAGE="$(image_in manifests/aiops-agent.yaml)"
 # cette exclusion, elles seraient tirées comme des images tierces au lieu
 # d'être construites par `make build`.
 third_party_images() {
-    find "$REPO_ROOT/manifests" "$REPO_ROOT/monitoring" -name '*.yaml' -exec \
+    find "$REPO_ROOT/gitops" -name '*.yaml' -exec \
         awk -v ours="$DEMO_APP_IMAGE $AGENT_IMAGE" '
             BEGIN { n = split(ours, a, " "); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
             $1 == "image:" && $2 !~ /^localhost\// && !($2 in keep) { print $2 }
@@ -76,7 +76,8 @@ cluster_exists() {
     kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"
 }
 
-# Le cluster n'a qu'un nœud (kind-config.yaml), nommé <cluster>-control-plane.
+# kind charge une image dans tous les nœuds à la fois : le control-plane
+# (<cluster>-control-plane) suffit pour savoir si elle y est déjà.
 node_has_image() {
     "$RUNTIME" exec "${CLUSTER_NAME}-control-plane" crictl inspecti "$1" >/dev/null 2>&1
 }
@@ -110,14 +111,12 @@ load_image() (
 )
 
 # ---------------------------------------------------------------------------
-# Préparation et suivi du déploiement (cluster-up.sh et gitops.sh)
+# Préparation du cluster (up.sh)
 # ---------------------------------------------------------------------------
-# Les deux modes de déploiement commencent de la même façon : un cluster, et
-# nos images dans son nœud. Ils ne diffèrent que par ce qui applique les
-# manifests ensuite : kubectl depuis le disque, ou Flux depuis Git.
-#
 # Crée le cluster s'il n'existe pas, pointe kubectl dessus et y charge les
-# images.
+# images déjà présentes sur l'hôte : un cluster recréé démarre sans retélécharger
+# Ollama ni les images de la plateforme. Argo CD applique ensuite les
+# manifests depuis Git.
 prepare_cluster() {
     local image
 
@@ -130,7 +129,7 @@ prepare_cluster() {
     else
         log "Création du cluster '$CLUSTER_NAME'..."
         kind create cluster --name "$CLUSTER_NAME" \
-            --config "$REPO_ROOT/kind-config.yaml" --wait 120s
+            --config "$REPO_ROOT/cluster/kind-config.yaml" --wait 180s
     fi
 
     # Le contexte kubectl doit pointer sur notre cluster.
@@ -157,7 +156,7 @@ prepare_cluster() {
 # Attend que tous les pods du namespace soient Ready.
 #
 # Le délai est long (600 s) à cause de l'initContainer d'Ollama, qui télécharge
-# le modèle (~9 Go) au premier démarrage. Un dépassement n'est pas une erreur :
+# le modèle (~5 Go) au premier démarrage. Un dépassement n'est pas une erreur :
 # le déploiement continue, on affiche seulement où regarder.
 wait_for_pods() {
     log "Attente que les pods soient prêts (timeout 600s)..."
@@ -178,6 +177,9 @@ wait_for_pods() {
 
 # Les adresses à retenir, affichées à la fin d'un déploiement.
 print_access() {
+    log "Argo CD     :  kubectl -n argocd port-forward svc/argocd-server 8081:443"
+    log "               puis https://localhost:8081 (admin / make argocd-password)"
+    log "orders-api  : curl -H 'Host: orders.local' http://localhost:8080/api/orders"
     log "Application : http://localhost:30090/health"
     log "Prometheus  : http://localhost:30093"
     log "Grafana     : http://localhost:30094  (admin / admin)"
