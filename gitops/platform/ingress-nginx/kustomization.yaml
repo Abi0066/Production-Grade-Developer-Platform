@@ -48,3 +48,23 @@ patches:
         value:
           argocd.argoproj.io/hook: Sync
           argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+  # worker-processes vaut par défaut le nombre de CPU de l'hôte (6 ici) : six
+  # workers, chacun avec sa socket (reuseport). Les nœuds kind sous podman sont
+  # limités à 2048 tâches, threads compris (pids_limit par défaut). Pendant
+  # l'amorçage de la phase 2b, 4 workers sur 6 sont morts sur pthread_create
+  # EAGAIN, sans relance, probablement au reload de 14:03:02 (pic non mesuré),
+  # et environ 60 % des connexions restaient sans réponse (preuve de la PR #15,
+  # docs/evidence/02b-orders-api-failure-modes.txt, section 7 bis). Deux
+  # workers suffisent à un poste de développement ; trois fois moins de
+  # workers réduit les threads créés à chaque reload, sans garantir à lui seul
+  # que le nœud reste sous la limite.
+  # Patch strategic merge : le ConfigMap amont n'a pas de champ data, qu'un
+  # patch JSON « add » sur /data/worker-processes ne sait pas créer.
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: ingress-nginx-controller
+        namespace: ingress-nginx
+      data:
+        worker-processes: "2"
