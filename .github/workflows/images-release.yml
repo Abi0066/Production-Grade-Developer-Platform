@@ -50,6 +50,9 @@ jobs:
       contents: read
       packages: write
     strategy:
+      # Chaque image est publiée indépendamment : l'échec de l'une (CVE,
+      # droits GHCR) n'annule pas la publication de l'autre.
+      fail-fast: false
       matrix:
         include:
           - context: app
