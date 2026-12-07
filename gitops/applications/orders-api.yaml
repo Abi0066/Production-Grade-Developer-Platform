@@ -17,6 +17,12 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: orders
+  # orders-gitops avait prune et selfHeal à false. Ici tout passe par Git :
+  #   - selfHeal annule un `kubectl apply` manuel (scripts/deploy-version.sh,
+  #     repris en phase 3) ;
+  #   - prune ne touche pas l'ingress canary : Argo Rollouts v1.10.2 le crée
+  #     sans copier l'annotation de suivi d'Argo CD, avec une ownerReference
+  #     vers le Rollout (rollout/trafficrouting/nginx/nginx.go, l. 92-99).
   syncPolicy:
     automated:
       prune: true
