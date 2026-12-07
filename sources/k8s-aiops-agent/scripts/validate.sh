@@ -121,7 +121,10 @@ check "trivy config" run --entrypoint trivy "$TRIVY_IMAGE" config \
 
 # actionlint vérifie la syntaxe des workflows, les expressions ${{ }} et,
 # avec le shellcheck embarqué dans l'image, les scripts des étapes `run:`.
-check "actionlint" run "$ACTIONLINT_IMAGE" -no-color
+# Fichiers passés explicitement : sans argument, actionlint cherche la racine
+# du dépôt git au-dessus de /src, et n'en trouve pas depuis ce sous-dossier
+# de la plateforme.
+check "actionlint" run "$ACTIONLINT_IMAGE" -no-color .github/workflows/*.yml
 
 echo
 if [[ ${#FAILED[@]} -gt 0 ]]; then
