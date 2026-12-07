@@ -153,28 +153,6 @@ prepare_cluster() {
     done < <(third_party_images)
 }
 
-# Attend que tous les pods du namespace soient Ready.
-#
-# Le délai est long (600 s) à cause de l'initContainer d'Ollama, qui télécharge
-# le modèle (~5 Go) au premier démarrage. Un dépassement n'est pas une erreur :
-# le déploiement continue, on affiche seulement où regarder.
-wait_for_pods() {
-    log "Attente que les pods soient prêts (timeout 600s)..."
-    # status.phase!=Succeeded écarte les pods TERMINÉS (un Job, un test de
-    # pull d'image). Un pod Completed n'est jamais Ready : sans ce filtre,
-    # kubectl wait échoue et le déploiement annonce à tort un incident.
-    if ! kubectl wait --for=condition=Ready pod \
-            --namespace="$NAMESPACE" \
-            --all \
-            --field-selector=status.phase!=Succeeded \
-            --timeout=600s 2>/dev/null; then
-        warn "Tous les pods ne sont pas Ready. État actuel :"
-        kubectl get pods --namespace="$NAMESPACE"
-        warn "Au premier démarrage, Ollama télécharge encore son modèle :"
-        warn "    kubectl -n $NAMESPACE logs deploy/ollama -c pull-model -f"
-    fi
-}
-
 # Les adresses à retenir, affichées à la fin d'un déploiement.
 print_access() {
     log "Argo CD     :  kubectl -n argocd port-forward svc/argocd-server 8081:443"

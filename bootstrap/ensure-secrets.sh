@@ -22,21 +22,25 @@ cd "$REPO_ROOT"
 
 NAMESPACE="${NAMESPACE:-aiops}"
 
-# Le Secret est namespaced : le namespace doit exister avant lui. En pratique
-# `kubectl apply -k deploy` le crée, mais il passe APRÈS ce script.
-kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 ||
-    kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml |
-    kubectl apply -f - >/dev/null
+# Contexte explicite : ne jamais écrire de Secret dans un autre cluster que
+# celui de la plateforme, quel que soit le contexte courant de kubectl.
+k() { kubectl --context "kind-${CLUSTER_NAME}" "$@"; }
+
+# Le Secret est namespaced : le namespace doit exister avant lui. Argo CD le
+# crée aussi (CreateNamespace=true), mais il passe APRÈS ce script.
+k get namespace "$NAMESPACE" >/dev/null 2>&1 ||
+    k create namespace "$NAMESPACE" --dry-run=client -o yaml |
+    k apply -f - >/dev/null
 
 # ensure_secret <nom> <clé> : crée un Secret d'une clé, valeur aléatoire.
 ensure_secret() {
     local name="$1" key="$2"
-    if kubectl -n "$NAMESPACE" get secret "$name" >/dev/null 2>&1; then
+    if k -n "$NAMESPACE" get secret "$name" >/dev/null 2>&1; then
         log "Secret ${name} déjà présent : valeur conservée."
         return 0
     fi
     log "Création du Secret ${name} (32 octets aléatoires)."
-    kubectl -n "$NAMESPACE" create secret generic "$name" \
+    k -n "$NAMESPACE" create secret generic "$name" \
         --from-literal="${key}=$(openssl rand -hex 32)" >/dev/null
 }
 
