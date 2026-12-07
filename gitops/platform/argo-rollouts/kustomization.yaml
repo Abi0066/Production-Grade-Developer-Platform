@@ -1,0 +1,11 @@
+# Argo Rollouts v1.10.2 : le manifest officiel de la release, tel quel.
+# Même version qu'orders-gitops. Audit statique fait en phase 2 : images
+# quay.io/argoproj uniquement, aucun accès à l'hôte.
+# SHA-256 du fichier au moment de l'audit :
+#   b8280994791eaee7eb91c8b84450efcc6e0292fca5aafc18c1b0ebc5d18dbefe
+# (vérifié en CI par scripts/check-upstream-manifests.sh)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argo-rollouts
+resources:
+  - https://github.com/argoproj/argo-rollouts/releases/download/v1.10.2/install.yaml

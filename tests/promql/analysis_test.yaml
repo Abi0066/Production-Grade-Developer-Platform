@@ -1,0 +1,63 @@
+# Tests de la requête d'analyse canary (gitops/apps/orders-api/analysis-template.yaml),
+# exécutés par promtool :
+#
+#   promtool test rules tests/promql/analysis_test.yaml
+#
+# Le hash du canary ({{args.canary-hash}} dans l'AnalysisTemplate) vaut ici
+# "canary". Si la requête change dans l'AnalysisTemplate, la recopier ici :
+# scripts/validate.sh échoue tant que les deux diffèrent.
+#
+# Ce qui est vérifié :
+#   - le taux de succès ne compte que les pods du canary, pas la version stable ;
+#   - un canary qui répond 500 sur 30 % des requêtes passe sous le seuil de 0,95 ;
+#   - sans aucune série (canary pas encore scrapé), la requête vaut 1 et non
+#     « vide » : Argo Rollouts compterait un vide comme une erreur de mesure.
+#     C'est la métrique canary-request-volume qui refuse un canary sans trafic.
+
+rule_files: []
+
+evaluation_interval: 15s
+
+tests:
+  - name: taux de succès du canary seul, la version stable est ignorée
+    interval: 15s
+    input_series:
+      # Canary : 7 réponses 200 et 3 réponses 500 toutes les 15 s.
+      - series: 'http_requests_total{namespace="orders",route="/api/orders",status="200",rollouts_pod_template_hash="canary"}'
+        values: '0+7x20'
+      - series: 'http_requests_total{namespace="orders",route="/api/orders",status="500",rollouts_pod_template_hash="canary"}'
+        values: '0+3x20'
+      # Stable : uniquement des 200, en grand nombre. Ne doit pas « diluer »
+      # les erreurs du canary.
+      - series: 'http_requests_total{namespace="orders",route="/api/orders",status="200",rollouts_pod_template_hash="stable"}'
+        values: '0+100x20'
+    promql_expr_test:
+      - expr: |
+          (
+            (sum(rate(http_requests_total{namespace="orders",route="/api/orders",status=~"2..",rollouts_pod_template_hash="canary"}[2m])) or on() vector(0))
+            /
+            clamp_min(sum(rate(http_requests_total{namespace="orders",route="/api/orders",rollouts_pod_template_hash="canary"}[2m])), 0.001)
+          )
+          or on() vector(1)
+        eval_time: 4m
+        exp_samples:
+          - labels: '{}'
+            value: 0.7
+
+  - name: canary sans aucune série -> 1, pas une erreur de mesure
+    interval: 15s
+    input_series:
+      - series: 'http_requests_total{namespace="orders",route="/api/orders",status="200",rollouts_pod_template_hash="stable"}'
+        values: '0+100x20'
+    promql_expr_test:
+      - expr: |
+          (
+            (sum(rate(http_requests_total{namespace="orders",route="/api/orders",status=~"2..",rollouts_pod_template_hash="canary"}[2m])) or on() vector(0))
+            /
+            clamp_min(sum(rate(http_requests_total{namespace="orders",route="/api/orders",rollouts_pod_template_hash="canary"}[2m])), 0.001)
+          )
+          or on() vector(1)
+        eval_time: 4m
+        exp_samples:
+          - labels: '{}'
+            value: 1

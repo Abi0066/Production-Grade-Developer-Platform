@@ -1,0 +1,37 @@
+# ingress-nginx controller-v1.15.1, manifest du fournisseur « kind » :
+# contrôleur sur le nœud ingress-ready=true, hostPorts 80/443.
+# Même version qu'orders-gitops. Temporaire : remplacé par Gateway API en
+# phase 3 (ingress-nginx n'a plus de correctifs de sécurité depuis mars 2026).
+# SHA-256 du fichier au moment de l'audit :
+#   2a3ae008c8786431115502644e77ab398fdebfb721a5d1195ed3089cde3299df
+# (vérifié en CI par scripts/check-upstream-manifests.sh)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.15.1/deploy/static/provider/kind/deploy.yaml
+
+patches:
+  # Le manifest amont déclare un Service LoadBalancer. kind n'a pas de load
+  # balancer : l'adresse reste <pending> et Argo CD voit l'application
+  # « Progressing » pour toujours. Le trafic entre par les hostPorts 80/443 du
+  # contrôleur (cluster/kind-config.yaml) : NodePort suffit.
+  - target:
+      kind: Service
+      name: ingress-nginx-controller
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: NodePort
+  # Les Jobs d'admission (certificat du webhook) ont ttlSecondsAfterFinished: 0 :
+  # ils disparaissent sitôt finis, et Argo CD les verrait « OutOfSync » pour
+  # toujours. En hooks de sync, ils ne comptent plus dans la comparaison et
+  # sont relancés à chaque synchronisation (opération idempotente).
+  - target:
+      kind: Job
+      name: ingress-nginx-admission-(create|patch)
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          argocd.argoproj.io/hook: Sync
+          argocd.argoproj.io/hook-delete-policy: BeforeHookCreation

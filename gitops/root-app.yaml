@@ -1,0 +1,33 @@
+# Application racine (« app of apps ») : la seule appliquée à la main, par
+# bootstrap/up.sh. Elle déploie les applications filles de
+# gitops/applications/, qui déploient à leur tour tout le reste.
+#
+# __GITOPS_REVISION__ est remplacé par up.sh (défaut : main). Le patch
+# kustomize ci-dessous écrit la même révision dans chaque application fille :
+# toute la plateforme suit un seul commit, y compris pour tester une branche.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Abi0066/Production-Grade-Developer-Platform
+    targetRevision: __GITOPS_REVISION__
+    path: gitops/applications
+    kustomize:
+      patches:
+        - target:
+            kind: Application
+          patch: |-
+            - op: replace
+              path: /spec/source/targetRevision
+              value: __GITOPS_REVISION__
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

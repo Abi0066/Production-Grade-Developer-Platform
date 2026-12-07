@@ -1,0 +1,6 @@
+# Application de démonstration de k8s-aiops-agent. Temporaire : orders-api
+# la remplace en phase 2b, une fois ses modes de panne ajoutés.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - demo-app.yaml

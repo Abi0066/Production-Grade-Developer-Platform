@@ -1,0 +1,14 @@
+# Les applications filles. L'ordre de création suit les sync waves
+# (annotation argocd.argoproj.io/sync-wave) : la plateforme (CRD d'Argo
+# Rollouts, contrôleur d'ingress) avant l'observabilité, puis l'agent, puis
+# les applications. Une application qui arrive avant ses CRD réessaie
+# (syncPolicy.retry) au lieu d'échouer.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - argo-rollouts.yaml
+  - ingress-nginx.yaml
+  - observability.yaml
+  - aiops.yaml
+  - demo-app.yaml
+  - orders-api.yaml
