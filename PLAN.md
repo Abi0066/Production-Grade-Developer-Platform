@@ -2,7 +2,7 @@
 
 Plan rédigé le 4 décembre 2026. Version vivante, avec le schéma : https://claude.ai/artifact/JSYi8yXYWKsDiFvbEXqZhb
 
-> **Avant la phase 0 :** remplis la colonne « Ton choix » du tableau des décisions, plus bas.
+> **Décisions prises le 7 décembre 2026 :** toutes les recommandations du tableau des décisions sont acceptées (« OK »).
 
 ## En bref
 
