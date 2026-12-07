@@ -5,16 +5,20 @@
 #
 #   ./scripts/bump-and-push.sh v2        # healthy release
 #   ./scripts/bump-and-push.sh v3 100    # release that fails 100% of /api/orders
+#
+# Phase 2: main now requires a pull request (ruleset), so the direct push
+# below is refused. The release flow is reworked in phase 3 (Gateway API),
+# when the v2 promotion and the v3 rollback are replayed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$PATH"
 
 VERSION="${1:?usage: bump-and-push.sh <tag> [fail_rate]}"
 FAIL_RATE="${2:-0}"
-MANIFEST=apps/orders-api/rollout.yaml
+MANIFEST=gitops/apps/orders-api/rollout.yaml
 
 tmp=$(mktemp)
-python3 scripts/render-version.py "$VERSION" "$VERSION" "$FAIL_RATE" "$MANIFEST" > "$tmp"
+python3 scripts/render-version.py "$VERSION" "$FAIL_RATE" "$MANIFEST" > "$tmp"
 mv "$tmp" "$MANIFEST"
 
 if git diff --quiet -- "$MANIFEST"; then

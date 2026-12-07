@@ -7,13 +7,15 @@
 #
 # It renders the committed Rollout with the new tag/env and applies it, exactly
 # as ArgoCD would after a Git commit -- see README "Once ArgoCD is wired in".
+# Phase 2: Argo CD now self-heals orders-api, so a kubectl apply is reverted
+# within seconds. Reworked in phase 3 with the canary demo.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION="${1:?usage: deploy-version.sh <tag> [fail_rate]}"
 FAIL_RATE="${2:-0}"
 
-python3 scripts/render-version.py "$VERSION" "$VERSION" "$FAIL_RATE" \
+python3 scripts/render-version.py "$VERSION" "$FAIL_RATE" \
   | kubectl apply -f - >/dev/null
 
 echo "applied ${VERSION} (fail_rate=${FAIL_RATE}%)"

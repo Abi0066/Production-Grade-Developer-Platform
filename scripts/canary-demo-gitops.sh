@@ -5,7 +5,7 @@
 #   ./scripts/demo-gitops.sh
 #
 # Evidence lands in docs/evidence/06..08-*.txt. Requires the ArgoCD Application
-# (platform/argocd/application.yaml) and a pushable origin.
+# (gitops/applications/orders-api.yaml) and a pushable origin.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$PATH"
