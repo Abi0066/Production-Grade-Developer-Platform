@@ -1,0 +1,89 @@
+# Phase 1 — Rapatrier les dépôts avec leur historique : preuve
+# Généré le 2026-12-07T07:34Z sur la branche phase-1-import-history
+
+## 1. Nombre de commits : origine (GitHub) contre import
+# Merge commits d'import : 2e56583 (k8s-aiops-agent), 78e44ab (orders-gitops) ; leur 2e parent est l'historique importé.
+$ for r in k8s-aiops-agent orders-gitops; do printf "%-16s " "$r"; curl -fsS "https://api.github.com/repos/Abi0066/$r/commits?per_page=100" | jq length; done
+k8s-aiops-agent  8
+orders-gitops    9
+$ git rev-list --count 2e56583^2; git rev-list --count 78e44ab^2
+8
+9
+
+## 2. Messages de commit : identiques à l'origine, sauf les références #N qualifiées
+# Écart au plan : filter-repo --preserve-commit-hashes. Sans cette option, filter-repo réécrit les
+# hash courts cités dans les messages (sha-13d3d2e devenait sha-d54f931) alors que GHCR et les
+# manifests gardent les tags d'origine. Les #N sont qualifiés en Abi0066/<repo>#N (--replace-message).
+$ for p in k8s-aiops-agent:2e56583 orders-gitops:78e44ab; do r=${p%%:*}; M=${p#*:}; diff <(curl -fsS "https://api.github.com/repos/Abi0066/$r/commits?per_page=100" | jq -r '.[].commit.message | split("\n")[0]') <(git log --format=%s "$M^2" | sed "s#Abi0066/$r\##\##g") && echo "$r: identique"; done
+k8s-aiops-agent: identique
+orders-gitops: identique
+
+$ git log --oneline 2e56583^2
+060a155 chore(images): bump images to sha-13d3d2e [skip ci]
+90fc20d chore(images): bump images to sha-cc86c56 [skip ci]
+da7eb9e ci(images): push the manifest bump with a dedicated deploy key (Abi0066/k8s-aiops-agent#4)
+59fae95 chore(images): publier sha-354c17e [skip ci]
+4e2254c fix(images): install patched OpenSSL (CVE-2026-107494, CVE-2026-124709) (Abi0066/k8s-aiops-agent#3)
+88ace0c fix: agent readiness without Ollama, Flux-aware self-healing, Trivy gate on release (Abi0066/k8s-aiops-agent#2)
+687cfbf chore(images): publier sha-f2a79bd [skip ci]
+abba016 release: agent de diagnostic Kubernetes
+$ git log --oneline 78e44ab^2
+815edc9 Merge pull request Abi0066/orders-gitops#1 from Abi0066/add-mit-license
+81c3662 chore: add MIT license
+8825acf release: orders-api v2 (fail_rate=0%)
+f866bc8 docs: fix section numbering (duplicate 10, missing 12) and the trap count
+38a7c8d docs: supply chain (keyless cosign, provenance, SBOM) + bootstrap log noise
+813fa43 docs: bootstrap verified from a fresh cluster, CI publishes images to GHCR
+e3e0de4 docs: explain why the rollback evidence still lists v3 as canary
+ecde2ff gitops: wire ArgoCD and release through Git
+1940cb0 orders-gitops: canary delivery with Argo Rollouts, ingress-nginx and Prometheus
+
+# Tag d'origine v1.0.0, renommé par --tag-rename '':'k8s-aiops-agent/' :
+$ git ls-remote --tags https://github.com/Abi0066/k8s-aiops-agent | grep -v '\^{}' | awk '{print $2}'
+refs/tags/v1.0.0
+$ git tag
+k8s-aiops-agent/v1.0.0
+
+## 3. L'historique d'un fichier importé remonte aux commits d'origine
+$ git log --oneline -- sources/k8s-aiops-agent/monitoring/prometheus/tests/alerts_test.yaml
+abba016 release: agent de diagnostic Kubernetes
+$ git log --oneline -- sources/orders-gitops/apps/orders-api/analysis-template.yaml
+1940cb0 orders-gitops: canary delivery with Argo Rollouts, ingress-nginx and Prometheus
+
+## 4. Contrôles locaux (mêmes images épinglées que la CI)
+$ rpm -q podman
+podman-6.2.1-1.fc45.x86_64
+
+$ CONTAINER_RUNTIME=podman ./sources/k8s-aiops-agent/scripts/validate.sh > validate.log 2>&1; echo "exit=$?"
+exit=0
+# Extrait : une ligne par vérification.
+$ sed 's/\x1b\[[0-9;]*m//g' validate.log | grep -E 'OK :|ÉCHEC|passées'
+[validate] OK : shellcheck
+[validate] OK : hadolint
+[validate] OK : promtool check config
+[validate] OK : promtool check rules
+[validate] OK : promtool test rules
+[validate] OK : amtool check-config
+[validate] OK : kustomize build + kubeconform
+[validate] OK : kubeconform (objets Flux)
+[validate] OK : terraform
+[validate] OK : trivy config
+[validate] OK : actionlint
+[validate] Toutes les vérifications sont passées.
+
+# Tests Python lancés comme agent-ci (mêmes commandes ruff et pytest), sur une copie du dossier
+# monté en lecture seule. Les 2 warnings sont des DeprecationWarning de fastapi/starlette.
+$ cat "$SCRATCH/ci-python.sh"   (script de travail, hors dépôt)
+set -e
+cp -r /src /work && cd /work/agent
+pip install -q --disable-pip-version-check --root-user-action=ignore -r requirements.txt -r requirements-dev.txt -r ../app/requirements.txt
+ruff check . ../app
+pytest -q 2>&1 | tail -1
+cd ../app && python -m pytest -q 2>&1 | tail -1
+$ cd sources/k8s-aiops-agent && podman run --rm --security-opt label=disable -v "$PWD:/src:ro" -v "$SCRATCH/ci-python.sh:/ci-python.sh:ro" docker.io/library/python:3.12-slim sh /ci-python.sh
+All checks passed!
+74 passed, 2 warnings in 0.40s
+5 passed in 0.12s
+
+## 5. CI GitHub sur la pull request
+# À compléter après le push : sortie de gh pr checks.

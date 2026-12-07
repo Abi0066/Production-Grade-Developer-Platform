@@ -1,0 +1,56 @@
+# CI de l'agent IA : lint + tests unitaires à chaque push et pull request.
+# Reprise de sources/k8s-aiops-agent/.github/workflows/agent-ci.yml (phase 1) :
+# seuls les chemins changent. GitHub n'exécute que les workflows de la racine,
+# ceux du sous-dossier sont inertes.
+#
+# Les tests n'ont besoin d'aucun cluster : Kubernetes, Prometheus et
+# Ollama sont remplacés par de faux clients. La CI reste donc rapide
+# et ne dépend d'aucun service externe.
+
+name: agent-ci
+
+# Pas de filtre `paths:` : le job `test` est destiné à devenir un check requis
+# de `main`. Un check requis qui ne se déclenche pas laisse la PR bloquée sur
+# "Expected" indéfiniment.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sources/k8s-aiops-agent/agent
+    steps:
+      - uses: actions/checkout@v7
+
+      # Même version que l'image Docker (python:3.12-slim).
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            sources/k8s-aiops-agent/agent/requirements.txt
+            sources/k8s-aiops-agent/agent/requirements-dev.txt
+            sources/k8s-aiops-agent/app/requirements.txt
+
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt -r requirements-dev.txt -r ../app/requirements.txt
+
+      - name: Lint (ruff)
+        run: ruff check . ../app
+
+      - name: Tests (pytest)
+        run: pytest -q
+
+      # L'application de démonstration a son propre contrat (endpoints,
+      # métriques, /oom) et s'importe comme un module autonome : elle est donc
+      # testée depuis son propre dossier, pas depuis agent/.
+      - name: Tests (application de démonstration)
+        working-directory: sources/k8s-aiops-agent/app
+        run: python -m pytest -q
