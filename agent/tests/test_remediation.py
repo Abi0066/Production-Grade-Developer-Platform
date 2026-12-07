@@ -249,41 +249,58 @@ def test_cooldown_expired_allows_a_new_action():
     assert run(apps)["status"] == "applied"
 
 
-FLUX = {"kustomize.toolkit.fluxcd.io/name": "k8s-aiops-agent"}
+ARGOCD = {"argocd.argoproj.io/tracking-id": "demo-app:apps/Deployment:aiops/demo-app"}
 
 
-def test_flux_managed_deployment_is_not_patched_for_real():
-    # Flux réappliquerait Git et l'annotation de délai bloquerait la suite :
-    # aucun patch, et la raison dit quelle valeur reporter dans Git.
-    apps = FakeAppsV1(make_deployment(labels=FLUX))
+def test_argocd_managed_deployment_is_not_patched_for_real():
+    # Argo CD réappliquerait Git et l'annotation de délai bloquerait la
+    # suite : aucun patch, et la raison dit quelle valeur reporter dans Git.
+    apps = FakeAppsV1(make_deployment(annotations=ARGOCD))
     action = run(apps)
     assert apps.patches == []
     assert action["status"] == "skipped"
-    assert "Flux" in action["reason"]
+    assert "Argo CD (application demo-app)" in action["reason"]
     assert "demo-app: 128Mi -> 192Mi" in action["reason"]
     assert (action["from"], action["to"]) == ("128Mi", "192Mi")
 
 
-def test_flux_managed_deployment_still_allows_dry_run():
-    apps = FakeAppsV1(make_deployment(labels=FLUX))
+def test_argocd_managed_deployment_still_allows_dry_run():
+    apps = FakeAppsV1(make_deployment(annotations=ARGOCD))
     action = run(apps, config=AutohealConfig(enabled=True, dry_run=True))
     assert action["status"] == "dry-run"
     assert apps.patches[0]["dry_run"] == "All"
 
 
-def test_flux_dry_run_says_where_to_fix():
-    # Le mode par défaut sous Flux est le dry-run : la raison doit déjà dire
-    # quelle valeur reporter dans Git.
-    apps = FakeAppsV1(make_deployment(labels=FLUX))
+def test_argocd_dry_run_says_where_to_fix():
+    # Le mode par défaut sous Argo CD est le dry-run : la raison doit déjà
+    # dire quelle valeur reporter dans Git.
+    apps = FakeAppsV1(make_deployment(annotations=ARGOCD))
     action = run(apps, config=AutohealConfig(enabled=True, dry_run=True))
-    assert "Flux" in action["reason"]
+    assert "Argo CD" in action["reason"]
     assert "demo-app: 128Mi -> 192Mi" in action["reason"]
 
 
-def test_dry_run_without_flux_keeps_the_plain_reason():
+def test_dry_run_without_argocd_keeps_the_plain_reason():
     apps = FakeAppsV1(make_deployment())
     action = run(apps, config=AutohealConfig(enabled=True, dry_run=True))
-    assert "Flux" not in action["reason"]
+    assert "Argo CD" not in action["reason"]
+
+
+def test_malformed_tracking_annotation_still_blocks_the_real_patch():
+    # Dans le doute, l'agent s'abstient : une annotation vide compte comme
+    # « géré par Argo CD ».
+    apps = FakeAppsV1(make_deployment(annotations={"argocd.argoproj.io/tracking-id": ""}))
+    action = run(apps)
+    assert apps.patches == []
+    assert action["status"] == "skipped"
+    assert "Argo CD (application inconnue)" in action["reason"]
+
+
+def test_flux_label_alone_no_longer_blocks_the_patch():
+    # Flux est retiré de la plateforme (phase 2) : son label ne signifie plus
+    # rien, seul Argo CD compte.
+    apps = FakeAppsV1(make_deployment(labels={"kustomize.toolkit.fluxcd.io/name": "x"}))
+    assert run(apps)["status"] == "applied"
 
 
 def test_cap_reached_skips():

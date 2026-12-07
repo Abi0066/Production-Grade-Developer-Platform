@@ -40,9 +40,9 @@ Les garde-fous
    pour l'expliquer.
 6. **Tout est tracé** : chaque décision, y compris « ne rien faire », est
    renvoyée sous forme de dictionnaire et journalisée dans ANALYSIS_RESULT.
-7. **Pas de patch réel sur un Deployment géré par Flux.** Flux réapplique
-   Git à chaque réconciliation (5 min ici) : la limite reviendrait à sa
-   valeur d'origine, et l'annotation de délai, absente de Git, resterait et
+7. **Pas de patch réel sur un Deployment géré par Argo CD.** Argo CD
+   réapplique Git dès qu'il voit l'écart (selfHeal) : la limite reviendrait à
+   sa valeur d'origine, et l'annotation de délai, absente de Git, resterait et
    bloquerait l'action suivante pendant tout le cooldown. Le correctif
    tournerait en rond. L'agent s'abstient donc et dit quelle valeur reporter
    dans Git. Le dry-run reste permis : il ne modifie rien.
@@ -80,9 +80,11 @@ ANNOTATION_CHANGE = "aiops-agent/autoheal-memory"
 # l'image, les sondes, et tous les autres conteneurs.
 STRATEGIC_MERGE = "application/strategic-merge-patch+json"
 
-# Label posé par le kustomize-controller de Flux sur chaque objet qu'il
-# applique : sa présence signifie que Git, et non l'agent, fixe la valeur.
-FLUX_LABEL = "kustomize.toolkit.fluxcd.io/name"
+# Annotation posée par Argo CD sur chaque objet qu'il applique (méthode de
+# suivi par défaut depuis Argo CD 3) : sa présence signifie que Git, et non
+# l'agent, fixe la valeur. Sa valeur commence par le nom de l'application :
+#   orders-api:apps/Deployment:orders/orders-api
+ARGOCD_TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
 
 MI = 1024**2
 
@@ -176,6 +178,18 @@ def owner_deployment_name(pod) -> Optional[str]:
     if not replica_set.name.endswith(suffix):
         return None
     return replica_set.name[: -len(suffix)]
+
+
+def argocd_application(deployment: Any) -> Optional[str]:
+    """Nom de l'application Argo CD qui gère ce Deployment, ou None.
+
+    Lu dans l'annotation de suivi d'Argo CD. Une valeur vide ou mal formée
+    compte comme « géré » quand même : dans le doute, l'agent s'abstient.
+    """
+    tracking = (deployment.metadata.annotations or {}).get(ARGOCD_TRACKING_ANNOTATION)
+    if tracking is None:
+        return None
+    return tracking.split(":", 1)[0] or "inconnue"
 
 
 def compute_new_limit(current: str, factor: float, maximum: str) -> Optional[str]:
@@ -301,13 +315,13 @@ async def remediate(
     action["to"] = new_limit
 
     # Garde-fou GitOps (voir le point 7 de la docstring du module) : un patch
-    # réel serait annulé par Flux et laisserait le cooldown bloquer la suite.
-    flux_owner = (deployment.metadata.labels or {}).get(FLUX_LABEL)
-    if flux_owner and not config.dry_run:
+    # réel serait annulé par Argo CD et laisserait le cooldown bloquer la suite.
+    gitops_app = argocd_application(deployment)
+    if gitops_app and not config.dry_run:
         return done(
             "skipped",
-            f"Deployment géré par Flux (Kustomization {flux_owner}) : un patch serait "
-            "annulé à la prochaine réconciliation. Reporter la limite "
+            f"Deployment géré par Argo CD (application {gitops_app}) : un patch serait "
+            "annulé à la prochaine synchronisation. Reporter la limite "
             f"{container}: {current} -> {new_limit} dans Git",
         )
 
@@ -349,11 +363,11 @@ async def remediate(
 
     if config.dry_run:
         reason = "accepté par le serveur d'API, rien n'a été modifié"
-        if flux_owner:
-            # Le mode par défaut sous Flux : dire dès maintenant où la
+        if gitops_app:
+            # Le mode par défaut sous Argo CD : dire dès maintenant où la
             # correction devra être faite, puisque le mode réel s'abstiendra.
             reason += (
-                f". Deployment géré par Flux (Kustomization {flux_owner}) : en mode réel, "
+                f". Deployment géré par Argo CD (application {gitops_app}) : en mode réel, "
                 f"l'agent s'abstiendra. Reporter la limite {container}: {current} -> "
                 f"{new_limit} dans Git"
             )
