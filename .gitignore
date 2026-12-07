@@ -19,3 +19,21 @@ Thumbs.db
 
 # Claude Code (réglages locaux, propres à la machine)
 .claude/settings.local.json
+
+# Terraform (state et variables : jamais dans Git)
+terraform/**/.terraform/
+terraform/**/*.tfstate
+terraform/**/*.tfstate.*
+*.tfvars
+!example.tfvars
+
+# Python : caches d'outils
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+venv/
+
+# Archives d'images et journaux locaux
+*.tar
+*.log
+*.pid
