@@ -55,7 +55,7 @@ configMapGenerator:
   - name: grafana-dashboards
     files:
       - dashboard.yaml=grafana/dashboards/provider.yaml
-      - demo-app.json=grafana/dashboards/demo-app.json
+      - orders-api.json=grafana/dashboards/orders-api.json
     options:
       labels:
         app.kubernetes.io/name: grafana

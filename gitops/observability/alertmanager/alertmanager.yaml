@@ -92,12 +92,12 @@ receivers:
 # latence élevée sur ce même pod — la cause racine est déjà identifiée.
 #
 # `equal` exige que les deux alertes aient la même valeur pour ces labels.
-# Un label absent des deux côtés compte comme égal : DemoAppDown et
-# DemoAppHighLatency n'ont pas de label `pod`, mais doivent toutes deux
-# porter `namespace` (voir gitops/observability/prometheus/tests/alerts_test.yaml).
+# Un label absent des deux côtés compte comme égal : OrdersApiDown et les
+# avertissements de trafic (latence, erreurs) n'ont pas de label `pod`, mais
+# portent tous `namespace` (voir gitops/observability/prometheus/tests/alerts_test.yaml).
 inhibit_rules:
   - source_matchers:
-      - alertname="DemoAppDown"
+      - alertname="OrdersApiDown"
     target_matchers:
       - severity="warning"
     equal: ['namespace', 'pod']
