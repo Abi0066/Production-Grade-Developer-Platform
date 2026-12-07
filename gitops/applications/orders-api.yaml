@@ -1,0 +1,42 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: orders-api
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  # Supprimer l'application supprime aussi ses ressources.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Abi0066/Production-Grade-Developer-Platform
+    targetRevision: main
+    path: gitops/apps/orders-api
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: orders
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - CreateNamespace=true
+      # Le Rollout et l'AnalysisTemplate attendent les CRD d'Argo Rollouts :
+      # pas de dry-run tant qu'elles manquent, la synchronisation réessaie.
+      - SkipDryRunOnMissingResource=true
+      - RespectIgnoreDifferences=true
+  # Argo Rollouts écrit le sélecteur des Services stable et canary (hash du
+  # ReplicaSet) : ce n'est pas une dérive à corriger.
+  ignoreDifferences:
+    - group: ""
+      kind: Service
+      jsonPointers:
+        - /spec/selector
