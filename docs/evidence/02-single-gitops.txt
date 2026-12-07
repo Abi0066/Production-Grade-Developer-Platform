@@ -150,3 +150,59 @@ error from registry: permission_denied: write_package
 images-release : build et scan Trivy OK, publication refusée par GHCR. Les paquets
 k8s-aiops-agent et k8s-aiops-demo-app doivent donner le rôle Write à ce dépôt
 (Package settings > Manage Actions access).
+
+## 10. Images publiées par ce dépôt, cluster sur main (ajout du 2026-12-07 13:04 UTC)
+Les paquets GHCR donnent maintenant le rôle Write à ce dépôt : images-release a publié
+sha-dda4ea0 (run 47824641251), déployé par la PR #11. make up a basculé l'application racine
+de la branche phase-2a-single-gitops vers main, et sort en exit 0 (correctif 4472bc7).
+
+$ tail -1 /tmp/claude-1000/s/065660283857/scratchpad/make-up-main.log
+exit=0
+
+$ kubectl --context kind-platform -n argocd get application root -o jsonpath='{.spec.source.targetRevision} {.status.sync.revision}{"\n"}'
+main 6415524b4d5027d1225f001b82e7761cb0401ba7
+
+$ kubectl --context kind-platform -n argocd get applications.argoproj.io
+NAME            SYNC STATUS   HEALTH STATUS
+aiops           Synced        Healthy
+argo-rollouts   Synced        Healthy
+demo-app        Synced        Healthy
+ingress-nginx   Synced        Healthy
+observability   Synced        Healthy
+orders-api      Synced        Healthy
+root            Synced        Healthy
+
+$ kubectl --context kind-platform get pods -A -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | grep -E 'ghcr.io/abi0066' | sort -u
+ghcr.io/abi0066/k8s-aiops-agent:sha-dda4ea0
+ghcr.io/abi0066/k8s-aiops-demo-app:sha-dda4ea0
+ghcr.io/abi0066/orders-api:sha-d0e567011bb4ae4766b70bb7c8eb8522c49ecbb4
+
+## 11. OOMKill rejoué avec l'agent sha-dda4ea0 : la garde Argo CD
+$ grep -E 'Exit Code|Restart Count|Reason:' /tmp/claude-1000/s/065660283857/scratchpad/demo-oom-2.log
+      Reason:       OOMKilled
+      Exit Code:    137
+    Restart Count:  1
+
+$ kubectl --context kind-platform -n aiops logs deploy/aiops-agent --since=1h | grep ANALYSIS_RESULT | grep DemoAppOOMKilled | tail -1 | sed 's/^.*ANALYSIS_RESULT //' | jq '{timestamp, alertname, verdict: .verdict.code, confidence: .verdict.confidence, remediation, llm_ok, duration_s}'
+{
+  "timestamp": "2026-12-07T13:03:40.057353+00:00",
+  "alertname": "DemoAppOOMKilled",
+  "verdict": "OOMKilled",
+  "confidence": "high",
+  "remediation": {
+    "type": "increase_memory_limit",
+    "status": "dry-run",
+    "reason": "accepté par le serveur d'API, rien n'a été modifié. Deployment géré par Argo CD (application demo-app) : en mode réel, l'agent s'abstiendra. Reporter la limite demo-app: 128Mi -> 192Mi dans Git",
+    "deployment": "demo-app",
+    "container": "demo-app",
+    "from": "128Mi",
+    "to": "192Mi"
+  },
+  "llm_ok": true,
+  "duration_s": 5.62
+}
+
+La règle reste un if (agent/app/remediation.py, argocd_application()) : l'annotation
+argocd.argoproj.io/tracking-id du Deployment suffit à décider. En mode réel, l'agent
+s'abstient et indique la correction à reporter dans Git ; le LLM n'intervient que dans
+l'explication.
