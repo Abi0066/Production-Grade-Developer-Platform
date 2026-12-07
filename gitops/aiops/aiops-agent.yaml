@@ -64,7 +64,7 @@ spec:
       # défaut depuis Kubernetes 1.24 — le token est monté dans le pod.
       # On le déclare explicitement pour que le lien soit visible.
       automountServiceAccountToken: true
-      # Même durcissement que demo-app : UID 1000 imposé (USER du
+      # Même durcissement qu'orders-api : UID 1000 imposé (USER du
       # Dockerfile), aucune capacité, système de fichiers en lecture seule.
       securityContext:
         runAsNonRoot: true
@@ -74,7 +74,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: aiops-agent
-          image: ghcr.io/abi0066/k8s-aiops-agent:sha-dda4ea0
+          image: ghcr.io/abi0066/k8s-aiops-agent:sha-8b80c34
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
