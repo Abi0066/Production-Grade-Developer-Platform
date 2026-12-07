@@ -11,7 +11,9 @@ $ git rev-list --count 2e56583^2; git rev-list --count 78e44ab^2
 9
 
 ## 2. Messages de commit : identiques à l'origine, sauf les références #N qualifiées
-# (filter-repo --preserve-commit-hashes : les tags sha-… cités restent ceux de GHCR)
+# Écart au plan : filter-repo --preserve-commit-hashes. Sans cette option, filter-repo réécrit les
+# hash courts cités dans les messages (sha-13d3d2e devenait sha-d54f931) alors que GHCR et les
+# manifests gardent les tags d'origine. Les #N sont qualifiés en Abi0066/<repo>#N (--replace-message).
 $ for p in k8s-aiops-agent:2e56583 orders-gitops:78e44ab; do r=${p%%:*}; M=${p#*:}; diff <(curl -fsS "https://api.github.com/repos/Abi0066/$r/commits?per_page=100" | jq -r '.[].commit.message | split("\n")[0]') <(git log --format=%s "$M^2" | sed "s#Abi0066/$r\##\##g") && echo "$r: identique"; done
 k8s-aiops-agent: identique
 orders-gitops: identique
@@ -36,6 +38,9 @@ e3e0de4 docs: explain why the rollback evidence still lists v3 as canary
 ecde2ff gitops: wire ArgoCD and release through Git
 1940cb0 orders-gitops: canary delivery with Argo Rollouts, ingress-nginx and Prometheus
 
+# Tag d'origine v1.0.0, renommé par --tag-rename '':'k8s-aiops-agent/' :
+$ git ls-remote --tags https://github.com/Abi0066/k8s-aiops-agent | grep -v '\^{}' | awk '{print $2}'
+refs/tags/v1.0.0
 $ git tag
 k8s-aiops-agent/v1.0.0
 
@@ -45,8 +50,14 @@ abba016 release: agent de diagnostic Kubernetes
 $ git log --oneline -- sources/orders-gitops/apps/orders-api/analysis-template.yaml
 1940cb0 orders-gitops: canary delivery with Argo Rollouts, ingress-nginx and Prometheus
 
-## 4. Contrôles locaux (podman 6.2.1, mêmes images épinglées que la CI)
-$ CONTAINER_RUNTIME=podman ./sources/k8s-aiops-agent/scripts/validate.sh
+## 4. Contrôles locaux (mêmes images épinglées que la CI)
+$ rpm -q podman
+podman-6.2.1-1.fc45.x86_64
+
+$ CONTAINER_RUNTIME=podman ./sources/k8s-aiops-agent/scripts/validate.sh > validate.log 2>&1; echo "exit=$?"
+exit=0
+# Extrait : une ligne par vérification.
+$ sed 's/\x1b\[[0-9;]*m//g' validate.log | grep -E 'OK :|ÉCHEC|passées'
 [validate] OK : shellcheck
 [validate] OK : hadolint
 [validate] OK : promtool check config
@@ -60,13 +71,19 @@ $ CONTAINER_RUNTIME=podman ./sources/k8s-aiops-agent/scripts/validate.sh
 [validate] OK : actionlint
 [validate] Toutes les vérifications sont passées.
 
-$ cd sources/k8s-aiops-agent && podman run --rm --security-opt label=disable -v "$PWD:/src:ro" -w /src/agent docker.io/library/python:3.12-slim sh -c 'pip install -r requirements.txt -r requirements-dev.txt -r ../app/requirements.txt && ruff check --no-cache . ../app && pytest -q -p no:cacheprovider -W ignore::DeprecationWarning | tail -1 && cd ../app && python -m pytest -q -p no:cacheprovider | tail -1'
---- ruff check --no-cache . ../app
+# Tests Python lancés comme agent-ci (mêmes commandes ruff et pytest), sur une copie du dossier
+# monté en lecture seule. Les 2 warnings sont des DeprecationWarning de fastapi/starlette.
+$ cat "$SCRATCH/ci-python.sh"   (script de travail, hors dépôt)
+set -e
+cp -r /src /work && cd /work/agent
+pip install -q --disable-pip-version-check --root-user-action=ignore -r requirements.txt -r requirements-dev.txt -r ../app/requirements.txt
+ruff check . ../app
+pytest -q 2>&1 | tail -1
+cd ../app && python -m pytest -q 2>&1 | tail -1
+$ cd sources/k8s-aiops-agent && podman run --rm --security-opt label=disable -v "$PWD:/src:ro" -v "$SCRATCH/ci-python.sh:/ci-python.sh:ro" docker.io/library/python:3.12-slim sh /ci-python.sh
 All checks passed!
---- pytest -q (agent)
-74 passed, 1 warning in 0.45s
---- python -m pytest -q (app)
-5 passed in 0.16s
+74 passed, 2 warnings in 0.40s
+5 passed in 0.12s
 
 ## 5. CI GitHub sur la pull request
 # À compléter après le push : sortie de gh pr checks.
