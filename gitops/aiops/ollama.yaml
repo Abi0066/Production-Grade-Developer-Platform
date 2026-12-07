@@ -7,8 +7,12 @@
 # sur 127.0.0.1 (c'est son comportement par défaut) : le pod ne pourrait
 # pas l'atteindre.
 #
-# Le coût de ce choix : ~3.4 Go d'image + ~9 Go de modèle, et jusqu'à
-# 20 Go de RAM pour l'inférence (limite du conteneur).
+# Le coût de ce choix : ~3.4 Go d'image + le modèle, et sa RAM d'inférence.
+#
+# Modèle 7B (phase 2, décision « Où tourne le modèle d'IA » de PLAN.md) :
+# le 14B demandait jusqu'à 20 Go de RAM pour lui seul, que le cluster à trois
+# nœuds, Argo CD et la plateforme complète ne laissent plus. Le 7B tient
+# dans ~5 Go de disque et une limite de 8 Gi.
 
 # ---------------------------------------------------------------------------
 # 0. ConfigMap — le modèle utilisé
@@ -25,7 +29,7 @@ metadata:
   labels:
     app: ollama
 data:
-  model: "qwen2.5-coder:14b"
+  model: "qwen2.5-coder:7b"
 ---
 # ---------------------------------------------------------------------------
 # 1. PersistentVolumeClaim — le disque qui abrite le modèle
@@ -42,7 +46,7 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 15Gi
+      storage: 10Gi
 ---
 # ---------------------------------------------------------------------------
 # 2. Deployment Ollama
@@ -176,7 +180,7 @@ spec:
               memory: "4Gi"
               cpu: "500m"
             limits:
-              memory: "20Gi"
+              memory: "8Gi"
               cpu: "4000m"
           readinessProbe:
             httpGet:
