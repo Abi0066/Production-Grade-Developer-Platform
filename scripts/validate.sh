@@ -76,6 +76,38 @@ check "promtool test rules" run --entrypoint promtool "$PROMETHEUS_IMAGE" \
     test rules gitops/observability/prometheus/tests/alerts_test.yaml \
     tests/promql/analysis_test.yaml
 
+# yaml_blocks <fichier> <clé> : chaque bloc littéral `<clé>: |` du fichier,
+# sur une ligne, sans espaces. Assez pour comparer deux requêtes PromQL.
+yaml_blocks() {
+    awk -v key="$2" '
+        function flush() { if (inb) { print buf; inb = 0; buf = "" } }
+        {
+            match($0, /^ */); ind = RLENGTH
+            if (inb && $0 !~ /^ *$/ && ind <= kind) flush()
+            if (inb) { line = $0; gsub(/[ \t]/, "", line); buf = buf line; next }
+            # Indentation de la clé elle-même : celle du tiret + 2 sous `- `.
+            if ($0 ~ "^ *(- )?" key ": *[|]") { match($0, /^ *(- )?/); inb = 1; kind = RLENGTH; buf = "" }
+        }
+        END { flush() }' "$1"
+}
+
+# Les tests de tests/promql/ recopient la requête de taux de succès de
+# l'AnalysisTemplate (la première `query`), avec le hash du canary remplacé
+# par "canary". Une requête modifiée d'un seul côté ferait passer les tests
+# sur une requête que le cluster n'exécute plus.
+analysis_query_in_sync() {
+    local want got
+    want="$(yaml_blocks gitops/apps/orders-api/analysis-template.yaml query | head -1)"
+    want="${want//'{{args.canary-hash}}'/canary}"
+    got="$(yaml_blocks tests/promql/analysis_test.yaml expr | sort -u)"
+    if [[ -z "$want" || "$got" != "$want" ]]; then
+        warn "Requête de l'AnalysisTemplate : ${want:-introuvable}"
+        warn "Requête(s) des tests          : ${got:-introuvable}"
+        return 1
+    fi
+}
+check "requête d'analyse canary = tests promtool" analysis_query_in_sync
+
 check "amtool check-config" run --entrypoint amtool "$ALERTMANAGER_IMAGE" \
     check-config gitops/observability/alertmanager/alertmanager.yaml
 

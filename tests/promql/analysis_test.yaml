@@ -4,7 +4,8 @@
 #   promtool test rules tests/promql/analysis_test.yaml
 #
 # Le hash du canary ({{args.canary-hash}} dans l'AnalysisTemplate) vaut ici
-# "canary". Si la requête change dans l'AnalysisTemplate, la recopier ici.
+# "canary". Si la requête change dans l'AnalysisTemplate, la recopier ici :
+# scripts/validate.sh échoue tant que les deux diffèrent.
 #
 # Ce qui est vérifié :
 #   - le taux de succès ne compte que les pods du canary, pas la version stable ;
