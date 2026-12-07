@@ -23,88 +23,178 @@ tests:
     input_series:
       # Un redémarrage toutes les 15 s : 20 en 5 minutes, bien au-dessus du
       # seuil de 3.
-      - series: 'kube_pod_container_status_restarts_total{namespace="aiops", pod="demo-app-7d4b9c-x2k8p", container="demo-app", job="kube-state-metrics"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="orders", pod="orders-api-6b8f9d7c4-xk2lp", container="orders-api", job="kube-state-metrics"}'
         values: '0+1x40'
     alert_rule_test:
       - eval_time: 6m
-        alertname: DemoAppCrashLooping
+        alertname: OrdersApiCrashLooping
         exp_alerts:
           - exp_labels:
               severity: critical
-              component: demo-app
-              namespace: aiops
-              pod: demo-app-7d4b9c-x2k8p
-              container: demo-app
+              component: orders-api
+              namespace: orders
+              pod: orders-api-6b8f9d7c4-xk2lp
+              container: orders-api
               job: kube-state-metrics
             exp_annotations:
-              summary: "L'application demo-app redémarre en boucle"
+              summary: "orders-api redémarre en boucle"
               description: >-
-                Le conteneur demo-app dans le namespace aiops a redémarré plus de
-                3 fois en 5 minutes. Suspect : CrashLoopBackOff.
-              pod_name: demo-app-7d4b9c-x2k8p
-              namespace: aiops
+                Le conteneur orders-api du pod orders-api-6b8f9d7c4-xk2lp a redémarré plus
+                de 3 fois en 5 minutes. Suspect : CrashLoopBackOff.
+              pod_name: orders-api-6b8f9d7c4-xk2lp
+              namespace: orders
 
-  # Un seul OOMKill déclenche l'alerte qui mène à l'auto-guérison. Elle doit
-  # nommer le pod (l'agent en déduit le Deployment à corriger), et retomber
-  # une fois l'incident passé, même si le pod garde son dernier arrêt OOMKilled.
+  # Un seul OOMKill déclenche l'alerte. Elle doit nommer le pod (l'agent en
+  # déduit le Rollout et la limite à reporter dans Git), et retomber une fois
+  # l'incident passé, même si le pod garde son dernier arrêt OOMKilled.
   - name: OOMKill unique -> alerte avec le nom du pod, puis retour au calme
     interval: 15s
     input_series:
       # Le conteneur est tué à 1 min : son dernier arrêt devient OOMKilled
       # et son compteur de redémarrages passe à 1, puis plus rien ne bouge.
-      - series: 'kube_pod_container_status_last_terminated_reason{namespace="aiops", pod="demo-app-7d4b9c-x2k8p", container="demo-app", reason="OOMKilled", job="kube-state-metrics"}'
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="orders", pod="orders-api-6b8f9d7c4-xk2lp", container="orders-api", reason="OOMKilled", job="kube-state-metrics"}'
         values: '_x3 1x80'
-      - series: 'kube_pod_container_status_restarts_total{namespace="aiops", pod="demo-app-7d4b9c-x2k8p", container="demo-app", job="kube-state-metrics"}'
+      - series: 'kube_pod_container_status_restarts_total{namespace="orders", pod="orders-api-6b8f9d7c4-xk2lp", container="orders-api", job="kube-state-metrics"}'
         values: '0x3 1x80'
     alert_rule_test:
       - eval_time: 2m
-        alertname: DemoAppOOMKilled
+        alertname: OrdersApiOOMKilled
         exp_alerts:
           - exp_labels:
               severity: critical
-              component: demo-app
-              namespace: aiops
-              pod: demo-app-7d4b9c-x2k8p
-              container: demo-app
+              component: orders-api
+              namespace: orders
+              pod: orders-api-6b8f9d7c4-xk2lp
+              container: orders-api
               reason: OOMKilled
               job: kube-state-metrics
             exp_annotations:
-              summary: "L'application demo-app a été tuée par manque de mémoire"
+              summary: "orders-api a été tuée par manque de mémoire"
               description: >-
-                Le conteneur demo-app du pod demo-app-7d4b9c-x2k8p a dépassé sa
+                Le conteneur orders-api du pod orders-api-6b8f9d7c4-xk2lp a dépassé sa
                 limite de mémoire et a été tué par le noyau (OOMKilled).
-              pod_name: demo-app-7d4b9c-x2k8p
-              namespace: aiops
+              pod_name: orders-api-6b8f9d7c4-xk2lp
+              namespace: orders
       # 12 minutes après, aucun redémarrage récent : l'alerte est retombée.
       - eval_time: 13m
-        alertname: DemoAppOOMKilled
+        alertname: OrdersApiOOMKilled
         exp_alerts: []
 
-  # La latence élevée doit garder le namespace de l'application. La règle
-  # d'inhibition d'Alertmanager (equal: namespace, pod) le compare à celui de
-  # DemoAppDown : sans lui, l'alerte de latence n'est jamais masquée quand
-  # l'application est tombée.
+  # Un pod sur deux ne répond plus : pas d'alerte, l'autre sert. Les deux ne
+  # répondent plus : alerte, avec le namespace (routage et inhibition).
+  - name: tous les pods injoignables -> OrdersApiDown, un seul -> rien
+    interval: 15s
+    input_series:
+      - series: 'up{job="kubernetes-pods", namespace="orders", app="orders-api", pod="orders-api-a"}'
+        values: '1x8 0x30'
+      - series: 'up{job="kubernetes-pods", namespace="orders", app="orders-api", pod="orders-api-b"}'
+        values: '1x20 0x18'
+    alert_rule_test:
+      # Seul orders-api-a est tombé (à 2 min) : rien.
+      - eval_time: 4m
+        alertname: OrdersApiDown
+        exp_alerts: []
+      # orders-api-b tombe à 5 min ; 2 minutes plus tard, l'alerte part.
+      - eval_time: 8m
+        alertname: OrdersApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: orders-api
+              namespace: orders
+            exp_annotations:
+              summary: "orders-api ne répond plus"
+              description: >-
+                Prometheus n'arrive plus à scraper aucun pod d'orders-api depuis
+                au moins 2 minutes.
+              namespace: orders
+
+  # Plus aucun pod du tout (Rollout supprimé, nœud perdu) : il n'y a plus de
+  # série `up`, et `absent` prend le relais, avec le namespace du sélecteur.
+  - name: plus aucun pod -> OrdersApiDown par absent()
+    interval: 15s
+    input_series:
+      - series: 'up{job="kubernetes-pods", namespace="orders", app="loadgen", pod="loadgen-x"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OrdersApiDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: orders-api
+              namespace: orders
+              job: kubernetes-pods
+              app: orders-api
+            exp_annotations:
+              summary: "orders-api ne répond plus"
+              description: >-
+                Prometheus n'arrive plus à scraper aucun pod d'orders-api depuis
+                au moins 2 minutes.
+              namespace: orders
+
+  # La latence élevée doit garder le namespace : la règle d'inhibition
+  # d'Alertmanager (equal: namespace, pod) le compare à celui d'OrdersApiDown.
   - name: latence élevée -> alerte qui garde le namespace
     interval: 15s
     input_series:
       # Toutes les requêtes durent entre 0,5 s et 1 s : le 95e centile est
       # au-dessus du seuil de 500 ms.
-      - series: 'demo_app_request_duration_seconds_bucket{job="demo-app", namespace="aiops", endpoint="slow", le="0.5"}'
+      - series: 'http_request_duration_seconds_bucket{job="kubernetes-pods", namespace="orders", app="orders-api", route="/api/orders", method="GET", status="200", le="0.5"}'
         values: '0x40'
-      - series: 'demo_app_request_duration_seconds_bucket{job="demo-app", namespace="aiops", endpoint="slow", le="1"}'
+      - series: 'http_request_duration_seconds_bucket{job="kubernetes-pods", namespace="orders", app="orders-api", route="/api/orders", method="GET", status="200", le="1"}'
         values: '0+10x40'
-      - series: 'demo_app_request_duration_seconds_bucket{job="demo-app", namespace="aiops", endpoint="slow", le="+Inf"}'
+      - series: 'http_request_duration_seconds_bucket{job="kubernetes-pods", namespace="orders", app="orders-api", route="/api/orders", method="GET", status="200", le="+Inf"}'
+        values: '0+10x40'
+      # Les sondes sont lentes aussi, mais hors de la route métier : ignorées.
+      - series: 'http_request_duration_seconds_bucket{job="kubernetes-pods", namespace="orders", app="orders-api", route="/ready", method="GET", status="200", le="+Inf"}'
         values: '0+10x40'
     alert_rule_test:
       - eval_time: 8m
-        alertname: DemoAppHighLatency
+        alertname: OrdersApiHighLatency
         exp_alerts:
           - exp_labels:
               severity: warning
-              component: demo-app
-              namespace: aiops
+              component: orders-api
+              namespace: orders
             exp_annotations:
-              summary: "Latence élevée sur demo-app"
+              summary: "Latence élevée sur orders-api"
               description: >-
-                Le 95e centile de latence de demo-app dépasse 500 ms depuis plus
-                de 3 minutes. Suspect : saturation CPU ou contention mémoire.
+                Le 95e centile de latence de /api/orders dépasse 500 ms depuis
+                plus de 3 minutes. Suspect : saturation CPU ou contention mémoire.
+
+  # 10 % d'erreurs qui durent : alerte. Un canary défaillant (erreurs pendant
+  # 2 minutes, puis arrêté par Argo Rollouts) : rien, grâce au `for: 5m`.
+  - name: erreurs durables -> alerte, rafale de canary -> rien
+    interval: 15s
+    input_series:
+      - series: 'http_requests_total{job="kubernetes-pods", namespace="orders", app="orders-api", route="/api/orders", method="GET", status="200"}'
+        values: '0+9x80'
+      - series: 'http_requests_total{job="kubernetes-pods", namespace="orders", app="orders-api", route="/api/orders", method="GET", status="500"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OrdersApiHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: orders-api
+              namespace: orders
+            exp_annotations:
+              summary: "Taux d'erreurs élevé sur orders-api"
+              description: >-
+                Plus de 5 % des requêtes /api/orders répondent en 5xx depuis plus
+                de 5 minutes.
+
+  - name: rafale d'erreurs de 2 minutes (canary arrêté) -> pas d'alerte
+    interval: 15s
+    input_series:
+      - series: 'http_requests_total{job="kubernetes-pods", namespace="orders", app="orders-api", route="/api/orders", method="GET", status="200"}'
+        values: '0+10x80'
+      # 2 erreurs par intervalle pendant 2 minutes, puis plus rien.
+      - series: 'http_requests_total{job="kubernetes-pods", namespace="orders", app="orders-api", route="/api/orders", method="GET", status="500"}'
+        values: '0x20 0+2x8 16x52'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OrdersApiHighErrorRate
+        exp_alerts: []

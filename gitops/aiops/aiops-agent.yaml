@@ -2,7 +2,8 @@
 #
 # L'agent a besoin de trois choses :
 #   1. une identité (ServiceAccount) pour parler à l'API Kubernetes ;
-#   2. des droits (Role + RoleBinding) limités au namespace « aiops » ;
+#   2. des droits (Role + RoleBinding) limités au namespace surveillé,
+#      « orders », en lecture seule ;
 #   3. une image à exécuter (Deployment) et une adresse stable (Service).
 #
 # Le Service est indispensable : c'est par son nom DNS interne
@@ -21,71 +22,12 @@ metadata:
     app.kubernetes.io/part-of: k8s-aiops-agent
 ---
 # ---------------------------------------------------------------------------
-# 2. Role — les droits, limités au namespace « aiops »
+# 2 et 3. Droits — dans le namespace de l'application surveillée
 # ---------------------------------------------------------------------------
-# Un Role (et non un ClusterRole) : les droits s'arrêtent au boundary du
-# namespace. Un agent de diagnostic n'a aucune raison de lire ce qui se
-# passe dans le reste du cluster — et encore moins les Secrets.
-#
-# Les trois ressources nécessaires :
-#   - pods          : lire l'état du pod (dernier arrêt, redémarrages)
-#   - events        : lire l'historique narratif du namespace
-#   - pods/log      : lire les logs (logs du conteneur ET du conteneur
-#                     précédent, via le paramètre previous=true)
-#
-# ATTENTION sur pods/log : c'est une SOUS-RESSOURCE. Elle ne fait pas
-# partie de l'objet Pod et doit être demandée explicitement. Un RBAC qui
-# l'oublie donne une application qui démarre sans erreur et qui n'arrive
-# pas à lire un seul log : le diagnostic devient aveugle sans le moindre
-# message d'erreur. C'est le piège classique du RBAC Kubernetes.
-#
-# Le seul droit d'ÉCRITURE sert à l'auto-guérison (étape 4) : relever la
-# limite de mémoire d'un Deployment après un OOMKill.
-#   - get   : lire la limite actuelle et l'annotation de la dernière action ;
-#   - patch : modifier la limite. Pas de update (qui réécrit l'objet
-#             entier), pas de create ni de delete.
-#   - resourceNames : seul le Deployment demo-app est modifiable. L'agent ne
-#             peut ni toucher à Ollama ou Prometheus, ni à son propre
-#             Deployment. Pour soigner une autre application, ajouter son
-#             nom ici : sans cela, l'action échoue en 403, visible dans les
-#             logs (status « failed »).
-#
-# Le pod n'est pas lu via son ReplicaSet : le nom du Deployment est déduit
-# du nom du ReplicaSet, ce qui évite d'ajouter un droit sur les replicasets.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: aiops-agent
-  namespace: aiops
-  labels:
-    app: aiops-agent
-rules:
-  - apiGroups: [""]
-    resources: ["pods", "events", "pods/log"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    resourceNames: ["demo-app"]
-    verbs: ["get", "patch"]
----
-# ---------------------------------------------------------------------------
-# 3. RoleBinding — le lien entre l'identité et les droits
-# ---------------------------------------------------------------------------
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: aiops-agent
-  namespace: aiops
-  labels:
-    app: aiops-agent
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: aiops-agent
-subjects:
-  - kind: ServiceAccount
-    name: aiops-agent
-    namespace: aiops
+# L'agent n'a aucun droit dans « aiops » : il n'y surveille plus rien depuis
+# le retrait de demo-app (phase 2b). Ses droits sont donnés par
+# l'application surveillée elle-même, dans son namespace :
+# gitops/apps/orders-api/aiops-agent-rbac.yaml (lecture seule, aucun patch).
 ---
 # ---------------------------------------------------------------------------
 # 4. Deployment — l'agent lui-même
@@ -161,8 +103,10 @@ spec:
                 configMapKeyRef:
                   name: ollama-config
                   key: model
+            # Namespace de repli (alerte sans label namespace) et cible du
+            # test de santé : l'agent doit pouvoir y lister les pods.
             - name: WATCHED_NAMESPACE
-              value: "aiops"
+              value: "orders"
             # Timeout de l'appel au LLM : long, car un modèle 14B sans GPU
             # peut mettre plusieurs minutes à répondre (surtout la première
             # fois, où le modèle doit être chargé en mémoire).

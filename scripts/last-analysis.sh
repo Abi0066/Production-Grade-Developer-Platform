@@ -4,7 +4,8 @@
 #
 # L'agent journalise chaque analyse sur une ligne « ANALYSIS_RESULT <json> ».
 # Ce script extrait la dernière et n'en garde que les champs utiles : le
-# verdict déterministe, la remédiation et la durée. Sans lui, il faut
+# verdict déterministe, la remédiation (dont le conseil à reporter dans Git
+# pour un Rollout) et la durée. Sans lui, il faut
 # découper la ligne à la main avec grep/sed/jq.
 #
 # Usage : ./scripts/last-analysis.sh [fenêtre]
@@ -26,7 +27,8 @@ echo "$LINE" | sed 's/^.*ANALYSIS_RESULT //' | jq -C '{
     verdict: .verdict.code,
     confidence: .verdict.confidence,
     remediation: (if .remediation then
-        {status: .remediation.status, from: .remediation.from, to: .remediation.to}
+        {status: .remediation.status, rollout: .remediation.rollout,
+         from: .remediation.from, to: .remediation.to, reason: .remediation.reason}
       else null end),
     llm_ok,
     duration_s

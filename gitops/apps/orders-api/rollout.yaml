@@ -33,11 +33,11 @@ spec:
       containers:
         - name: orders-api
           # Tag immuable sha-<commit> publié et signé (cosign, sans clé) par la
-          # CI d'orders-api : tête de son main au moment de la phase 2. La
-          # version affichée (v1/v2/v3) et le taux d'échec viennent des
-          # variables APP_VERSION et FAIL_RATE, pas du tag : l'image est la
-          # même pour toutes les versions de la démo.
-          image: ghcr.io/abi0066/orders-api:sha-d0e567011bb4ae4766b70bb7c8eb8522c49ecbb4
+          # CI d'orders-api : merge de Abi0066/orders-api#2 (modes de panne,
+          # phase 2b). La version affichée (v1/v2/v3) et le taux d'échec
+          # viennent des variables APP_VERSION et FAIL_RATE, pas du tag :
+          # l'image est la même pour toutes les versions de la démo.
+          image: ghcr.io/abi0066/orders-api:sha-367b5000307eed29f9fd84e5b71604f16e62ce90
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -49,6 +49,11 @@ spec:
               value: "0"
             - name: APP_ENV
               value: "demo"
+            # Routes POST /chaos/crash et /chaos/leak, appelées par
+            # scripts/demo.sh depuis un pod précis. Absentes (404) sans cette
+            # variable : un environnement réel ne la mettrait pas.
+            - name: CHAOS_ENABLED
+              value: "true"
           readinessProbe:
             httpGet:
               path: /ready

@@ -1,0 +1,44 @@
+# Droits de l'agent IA (namespace aiops) sur orders-api, en lecture seule.
+#
+# C'est l'application surveillée qui ouvre son namespace à l'agent : le
+# RoleBinding vit ici, avec elle, et disparaît avec elle. Un Role (et non un
+# ClusterRole) : rien au-delà du namespace « orders », et aucun Secret.
+#
+#   - pods, events : état du pod (dernier arrêt, redémarrages), historique ;
+#   - pods/log     : SOUS-RESSOURCE à demander explicitement. Sans elle,
+#                    l'agent démarre sans erreur et ne lit aucun log ;
+#   - rollouts     : lire la limite mémoire du Rollout orders-api pour dire
+#                    quelle valeur reporter dans Git après un OOMKill.
+#                    Aucun patch : un patch lancerait un canary, et Argo CD
+#                    l'annulerait (agent/app/remediation.py, point 8).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aiops-agent
+  namespace: orders
+  labels:
+    app: aiops-agent
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "events", "pods/log"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["rollouts"]
+    resourceNames: ["orders-api"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aiops-agent
+  namespace: orders
+  labels:
+    app: aiops-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aiops-agent
+subjects:
+  - kind: ServiceAccount
+    name: aiops-agent
+    namespace: aiops

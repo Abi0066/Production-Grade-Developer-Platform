@@ -11,7 +11,7 @@
 
 name: infra-ci
 
-# Pas de filtre `paths:` : `validate`, `images (app)` et `images (agent)` sont
+# Pas de filtre `paths:` : `validate` et `images (agent)` sont
 # des checks requis du ruleset `main` (voir agent-ci.yml).
 on:
   push:
@@ -38,7 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        context: [app, agent]
+        # Le nom du check, `images (agent)`, est requis par le ruleset main.
+        context: [agent]
     steps:
       - uses: actions/checkout@v7
 
@@ -59,17 +60,3 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
-
-      # L'app de démo doit démarrer avec le durcissement de son manifest
-      # (racine en lecture seule, UID 1000, aucune capability), répondre, puis
-      # s'arrêter sur SIGTERM avec le code 0. Sans handler, son PID 1 ignore
-      # SIGTERM et finit tué par SIGKILL : code 137, celui d'un OOM.
-      - name: Démarrage durci et arrêt propre (app)
-        if: matrix.context == 'app'
-        run: |
-          docker run -d --name app -p 8000:8000 --read-only --tmpfs /tmp \
-            --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
-            aiops-app:ci
-          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8000/health
-          docker stop --time 5 app
-          test "$(docker inspect --format '{{.State.ExitCode}}' app)" -eq 0

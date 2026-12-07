@@ -9,7 +9,7 @@
 #
 # kube-state-metrics (KSM) parcourt l'API Kubernetes et publie cet état sous
 # forme de métriques. C'est la source de :
-#   - kube_pod_container_status_restarts_total  (règle DemoAppCrashLooping)
+#   - kube_pod_container_status_restarts_total  (règle OrdersApiCrashLooping)
 #   - kube_pod_container_status_last_terminated_reason (détection OOMKilled)
 #   - kube_pod_status_phase, kube_pod_status_ready, ...
 #

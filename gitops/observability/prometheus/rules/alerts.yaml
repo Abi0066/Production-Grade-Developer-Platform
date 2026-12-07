@@ -18,118 +18,132 @@
 
 groups:
   # -------------------------------------------------------------------------
-  # Groupe 1 : application en crash
+  # Groupe 1 : orders-api tombe (crash, OOMKill)
   # -------------------------------------------------------------------------
-  - name: demo-app-availability
+  # Source : kube-state-metrics. Ces alertes portent le pod fautif (label
+  # `pod`, annotation `pod_name`) : c'est lui que l'agent inspecte. Le label
+  # `component` vaut le label `app` des pods, ce qui permet à l'agent de
+  # retrouver un pod quand l'alerte n'en nomme pas.
+  - name: orders-api-availability
     rules:
-      - alert: DemoAppCrashLooping
-        # kube_pod_container_status_restarts_total compte les redémarrages
-        # par conteneur. On ne s'intéresse qu'à l'application de démo.
-        #
-        # Le "increase(...[5m]) > 3" compte les redémarrages sur les 5 dernières
-        # minutes : c'est la signature d'un CrashLoopBackOff (le pod redémarre
-        # en boucle avec un back-off exponentiel de 10s, 20s, 40s...).
+      - alert: OrdersApiCrashLooping
+        # increase() sur 5 minutes : plus de 3 redémarrages, c'est une boucle,
+        # pas un redémarrage isolé. `for: 1m` évite de réagir à une rafale.
         expr: |
           increase(kube_pod_container_status_restarts_total{
-            namespace="aiops",
-            container="demo-app"
+            namespace="orders",
+            container="orders-api"
           }[5m]) > 3
         for: 1m
         labels:
           severity: critical
-          component: demo-app
+          component: orders-api
         annotations:
-          summary: "L'application demo-app redémarre en boucle"
+          summary: "orders-api redémarre en boucle"
           description: >-
-            Le conteneur demo-app dans le namespace aiops a redémarré plus de
-            3 fois en 5 minutes. Suspect : CrashLoopBackOff.
-          # Le nom du pod est dynamique (suffixé d'un hash par le ReplicaSet).
-          # On l'extrait de l'étiquette de la série pour que l'agent sache
-          # quel pod inspecter.
+            Le conteneur orders-api du pod {{ $labels.pod }} a redémarré plus
+            de 3 fois en 5 minutes. Suspect : CrashLoopBackOff.
           pod_name: "{{ $labels.pod }}"
           namespace: "{{ $labels.namespace }}"
 
-      - alert: DemoAppOOMKilled
-        # Un seul OOMKill suffit : c'est l'incident que l'agent sait
-        # corriger (étape 4). Attendre la boucle de redémarrages de
-        # DemoAppCrashLooping retarderait la correction de plusieurs minutes.
-        #
-        # kube_pod_container_status_last_terminated_reason vaut 1 tant que
-        # le DERNIER arrêt du conteneur est un OOMKill, c'est-à-dire aussi
-        # longtemps que le pod existe. Seul, ce signal garderait l'alerte
-        # active des heures après un incident unique. Le « and » le limite
-        # aux conteneurs qui ont redémarré dans les 10 dernières minutes.
+      - alert: OrdersApiOOMKilled
+        # Le dernier arrêt est un OOMKill ET le conteneur a redémarré
+        # récemment : sans la seconde condition, l'alerte resterait active
+        # tant que le pod garde ce dernier arrêt, des heures après.
         expr: |
           kube_pod_container_status_last_terminated_reason{
-            namespace="aiops",
-            container="demo-app",
+            namespace="orders",
+            container="orders-api",
             reason="OOMKilled"
           } == 1
           and on (namespace, pod, container)
           increase(kube_pod_container_status_restarts_total{
-            namespace="aiops",
-            container="demo-app"
+            namespace="orders",
+            container="orders-api"
           }[10m]) > 0
-        # Pas de « for » : un OOMKill est un fait établi par Kubernetes, pas
-        # une mesure qui fluctue. Il n'y a pas de bruit à filtrer.
         for: 0m
         labels:
           severity: critical
-          component: demo-app
+          component: orders-api
         annotations:
-          summary: "L'application demo-app a été tuée par manque de mémoire"
+          summary: "orders-api a été tuée par manque de mémoire"
           description: >-
-            Le conteneur demo-app du pod {{ $labels.pod }} a dépassé sa limite
-            de mémoire et a été tué par le noyau (OOMKilled).
+            Le conteneur orders-api du pod {{ $labels.pod }} a dépassé sa
+            limite de mémoire et a été tué par le noyau (OOMKilled).
           pod_name: "{{ $labels.pod }}"
           namespace: "{{ $labels.namespace }}"
 
   # -------------------------------------------------------------------------
-  # Groupe 2 : application injoignable
+  # Groupe 2 : plus aucun pod ne répond
   # -------------------------------------------------------------------------
-  - name: demo-app-health
+  # Source : le job `kubernetes-pods` (un scrape par pod). Un pod tombé seul
+  # ne déclenche rien : les quatre autres servent, et le groupe 1 le signale
+  # déjà. L'alerte part quand AUCUN pod ne répond, ou quand il n'y a plus de
+  # pod du tout (absent).
+  - name: orders-api-health
     rules:
-      - alert: DemoAppDown
-        # up == 0 signifie que le scrape a échoué : le pod n'expose pas
-        # /metrics. C'est le symptôme "l'app ne répond plus".
+      - alert: OrdersApiDown
         expr: |
-          up{job="demo-app"} == 0
+          sum by (namespace) (up{job="kubernetes-pods", namespace="orders", app="orders-api"}) == 0
+          or
+          absent(up{job="kubernetes-pods", namespace="orders", app="orders-api"})
         for: 2m
         labels:
           severity: critical
-          component: demo-app
+          component: orders-api
         annotations:
-          summary: "L'application demo-app ne répond plus"
+          summary: "orders-api ne répond plus"
           description: >-
-            Prometheus n'arrive plus à scraper l'application demo-app depuis
-            au moins 2 minutes. Le pod est probablement mort ou en boucle de
-            redémarrage.
+            Prometheus n'arrive plus à scraper aucun pod d'orders-api depuis
+            au moins 2 minutes.
+          namespace: "{{ $labels.namespace }}"
 
   # -------------------------------------------------------------------------
-  # Groupe 3 : latence anormale
+  # Groupe 3 : le service répond mal
   # -------------------------------------------------------------------------
-  - name: demo-app-latency
+  # Sur la seule route métier, /api/orders : les sondes et les scrapes
+  # fausseraient la mesure. Ces alertes sont des avertissements, masqués par
+  # Alertmanager quand OrdersApiDown est active (règle d'inhibition).
+  - name: orders-api-traffic
     rules:
-      - alert: DemoAppHighLatency
-        # histogram_quantile(0.95, ...) calcule le 95e centile de la latence
-        # à partir de l'histogramme demo_app_request_duration_seconds.
-        # La somme regroupe les buckets de toutes les routes. Elle doit
-        # garder `le` (la borne de chaque bucket), sans laquelle le quantile
-        # est incalculable, et `namespace` : la règle d'inhibition
-        # d'Alertmanager compare le namespace de cette alerte à celui de
-        # DemoAppDown. Sans lui, la latence ne serait jamais masquée quand
-        # l'application est tombée.
+      - alert: OrdersApiHighLatency
         expr: |
           histogram_quantile(
             0.95,
-            sum by (le, namespace) (rate(demo_app_request_duration_seconds_bucket{job="demo-app"}[5m]))
+            sum by (le, namespace) (rate(http_request_duration_seconds_bucket{
+              namespace="orders", app="orders-api", route="/api/orders"
+            }[5m]))
           ) > 0.5
         for: 3m
         labels:
           severity: warning
-          component: demo-app
+          component: orders-api
         annotations:
-          summary: "Latence élevée sur demo-app"
+          summary: "Latence élevée sur orders-api"
           description: >-
-            Le 95e centile de latence de demo-app dépasse 500 ms depuis plus
-            de 3 minutes. Suspect : saturation CPU ou contention mémoire.
+            Le 95e centile de latence de /api/orders dépasse 500 ms depuis
+            plus de 3 minutes. Suspect : saturation CPU ou contention mémoire.
+
+      - alert: OrdersApiHighErrorRate
+        # `for: 5m` : un canary défaillant fait monter ce taux pendant une à
+        # deux minutes, puis Argo Rollouts l'arrête (AnalysisTemplate). Ce
+        # n'est pas un incident à remonter. Une version stable qui échoue,
+        # elle, dure.
+        expr: |
+          sum by (namespace) (rate(http_requests_total{
+            namespace="orders", app="orders-api", route="/api/orders", status=~"5.."
+          }[5m]))
+          /
+          sum by (namespace) (rate(http_requests_total{
+            namespace="orders", app="orders-api", route="/api/orders"
+          }[5m]))
+          > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          component: orders-api
+        annotations:
+          summary: "Taux d'erreurs élevé sur orders-api"
+          description: >-
+            Plus de 5 % des requêtes /api/orders répondent en 5xx depuis plus
+            de 5 minutes.

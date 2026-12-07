@@ -64,34 +64,14 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
 
-  # L'application de démonstration. On cible le Service Kubernetes par son nom
-  # DNS interne : chaque scrape passe par le Service, qui l'envoie à UN pod
-  # (load-balancing iptables / IPVS de kube-proxy).
-  #
-  # Une cible statique est plus simple que kubernetes_sd_configs et suffit
-  # avec un seul replica. Avec plusieurs replicas, chaque scrape tomberait
-  # sur un pod différent : il faudrait alors kubernetes_sd_configs (role:
-  # endpoints) pour scraper chaque pod séparément.
-  - job_name: demo-app
-    static_configs:
-      - targets: ["demo-app.aiops.svc.cluster.local:80"]
-        labels:
-          service: demo-app
-          # Une cible statique ne porte pas de namespace. On l'ajoute pour
-          # que DemoAppDown en ait un, comme les autres alertes : le routage
-          # d'Alertmanager (group_by) et la règle d'inhibition s'appuient
-          # dessus, et l'agent sait dans quel namespace enquêter.
-          namespace: aiops
-
   # kube-state-metrics expose l'ÉTAT courant des objets Kubernetes sous forme
   # de métriques (nombre de redémarrages, raison du dernier arrêt, phase du
   # pod...). C'est la source de kube_pod_container_status_restarts_total, utilisée
-  # par la règle DemoAppCrashLooping. Sans ce composant, la détection de crash
+  # par la règle OrdersApiCrashLooping. Sans ce composant, la détection de crash
   # est impossible : le kubelet seul n'expose pas l'historique des redémarrages.
   #
-  # Pas de label `namespace` ajouté ici, contrairement à demo-app : chaque
-  # série de kube-state-metrics porte déjà le namespace de l'objet qu'elle
-  # décrit. Un label de cible du même nom le renommerait en
+  # Pas de label `namespace` ajouté ici : chaque série de kube-state-metrics
+  # porte déjà le namespace de l'objet qu'elle décrit. Un label de cible du même nom le renommerait en
   # `exported_namespace` et casserait les règles d'alerte.
   - job_name: kube-state-metrics
     static_configs:

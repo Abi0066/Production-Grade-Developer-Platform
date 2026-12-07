@@ -10,3 +10,4 @@ resources:
   - rollout.yaml
   - ingress.yaml
   - loadgen.yaml
+  - aiops-agent-rbac.yaml

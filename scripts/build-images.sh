@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# build-images.sh — Construit les images du projet et les charge dans le cluster.
+# build-images.sh — Construit l'image de l'agent, tire les images tierces et
+# charge le tout dans le cluster.
 #
 # Le flux en deux temps est spécifique au développement local :
 #   1. podman build -> crée l'image sur la machine hôte
@@ -36,7 +37,6 @@ build_image() {
     "$RUNTIME" build -t "$tag" "$context"
 }
 
-build_image app "$DEMO_APP_IMAGE"
 build_image agent "$AGENT_IMAGE"
 
 # ---------------------------------------------------------------------------
@@ -76,8 +76,7 @@ if ! cluster_exists; then
     exit 0
 fi
 
-# Nos images sont reconstruites sous le même tag : --force les recharge.
-load_image "$DEMO_APP_IMAGE" --force
+# Notre image est reconstruite sous le même tag : --force la recharge.
 load_image "$AGENT_IMAGE" --force
 for image in "${THIRD_PARTY_IMAGES[@]}"; do
     load_image "$image"
@@ -86,11 +85,9 @@ done
 # Le tag n'a pas changé : sans redémarrage, les pods garderaient l'ancienne
 # image. rollout restart recrée les pods, qui prennent celle qu'on vient de
 # charger.
-for deployment in demo-app aiops-agent; do
-    kubectl --context "kind-$CLUSTER_NAME" -n "$NAMESPACE" \
-        rollout restart "deployment/$deployment" 2>/dev/null \
-        || warn "Le deployment $deployment n'existe pas encore (make up)."
-done
+kubectl --context "kind-$CLUSTER_NAME" -n "$NAMESPACE" \
+    rollout restart deployment/aiops-agent 2>/dev/null \
+    || warn "Le deployment aiops-agent n'existe pas encore (make up)."
 
 echo
 log "Images construites et chargées."

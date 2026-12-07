@@ -64,7 +64,7 @@ check() {
 # -x : suit le `source` de lib.sh, pour connaître ses variables et fonctions.
 check "shellcheck" run "$SHELLCHECK_IMAGE" -x bootstrap/*.sh scripts/*.sh
 
-check "hadolint" run "$HADOLINT_IMAGE" hadolint app/Dockerfile agent/Dockerfile
+check "hadolint" run "$HADOLINT_IMAGE" hadolint agent/Dockerfile
 
 # --syntax-only : la configuration référence des fichiers qui n'existent que
 # dans le pod (jeton et certificat du ServiceAccount).
