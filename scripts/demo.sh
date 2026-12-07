@@ -57,10 +57,14 @@ if [[ "$phase" != "Healthy" && "${FORCE:-}" != "1" ]]; then
     die "Rollout orders-api en phase '$phase' (canary en cours ?). Attendre Healthy, ou FORCE=1."
 fi
 
-# Le premier pod prêt, par ordre de nom : le même pour toute la démo.
-POD=$(k -n "$APP_NS" get pods -l app=orders-api --sort-by=.metadata.name \
-    -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.metadata.name}{"\n"}{end}' | head -1)
-[[ -n "$POD" ]] || die "Aucun pod orders-api Running dans $APP_NS."
+# Un pod prêt, celui qui a le moins redémarré (puis par nom) : une démo
+# précédente ne brouille pas celle-ci. Le même pod pour toute la démo.
+POD=$(k -n "$APP_NS" get pods -l app=orders-api -o json | jq -r '
+    [.items[]
+     | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
+     | {name: .metadata.name, restarts: (.status.containerStatuses[0].restartCount // 0)}]
+    | sort_by(.restarts, .name) | .[0].name // empty')
+[[ -n "$POD" ]] || die "Aucun pod orders-api prêt dans $APP_NS."
 log "Pod visé : $APP_NS/$POD (redémarrages : $(restarts))"
 
 case "$SCENARIO" in
@@ -71,8 +75,17 @@ case "$SCENARIO" in
             # n'existe pas : on attend qu'il soit de nouveau prêt.
             k -n "$APP_NS" wait --for=condition=Ready "pod/$POD" --timeout=180s >/dev/null \
                 || die "Le pod ne redevient pas Ready."
-            printf '  [%d/%d] ' "$i" "$CRASH_COUNT"
-            chaos POST /chaos/crash || true
+            # Le conteneur sort pendant que `kubectl exec` y tourne encore :
+            # exec finit alors en 137 (son processus est tué avec le
+            # conteneur), ce qui n'est PAS un OOM. Seuls ce cas et le 202 sont
+            # attendus ; tout le reste (404 si CHAOS_ENABLED manque, exec
+            # refusé) arrête la démo au lieu d'enchaîner des crashs fictifs.
+            log "  [$i/$CRASH_COUNT] POST /chaos/crash (le conteneur sort en exit 1)"
+            out=$(chaos POST /chaos/crash 2>&1) || true
+            case "$out" in
+                202*|*"exit code 137"*) ;;
+                *) die "Crash non provoqué : ${out:-aucune réponse}" ;;
+            esac
             sleep 5
         done
         ;;

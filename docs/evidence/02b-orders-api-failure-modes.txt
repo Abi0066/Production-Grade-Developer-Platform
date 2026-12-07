@@ -1,0 +1,440 @@
+# Phase 2b — orders-api remplace demo-app comme cible des incidents
+# Capturé le 2026-12-07 14:23 UTC sur Fedora, Podman sans root, kind.
+
+## 1. Révision déployée
+$ git fetch -q origin main && git rev-parse --short origin/main
+382ad5d
+
+$ kubectl --context kind-platform -n argocd get application root -o jsonpath='{.spec.source.targetRevision} {.status.sync.revision}{"\n"}'
+main 382ad5d8f03ce984834cf93841b0cff543266cda
+
+main contient #13 (modes de panne, retrait de demo-app) et #14 (agent sha-8b80c34).
+
+## 2. Amorçage depuis zéro : make down && make up (extrait du journal)
+$ grep -E '^NAME *SYNC' -A7 /tmp/claude-1000/s/065660283857/scratchpad/make-up-2b.log | tail -8
+NAME            SYNC STATUS   HEALTH STATUS
+aiops           Synced        Healthy
+argo-rollouts   Synced        Healthy
+ingress-nginx   Synced        Healthy
+observability   Synced        Healthy
+orders-api      Synced        Healthy
+root            Synced        Healthy
+
+
+$ grep -c 'Plateforme déployée par Argo CD depuis Git (main)' /tmp/claude-1000/s/065660283857/scratchpad/make-up-2b.log
+1
+
+Ce bandeau est la dernière étape de main() dans bootstrap/up.sh (print_access),
+après l'attente des applications : il n'apparaît que si tout ce qui précède a réussi.
+
+Plus d'application demo-app ; le cluster est recréé sans le port 30090.
+
+## 3. Applications Argo CD (toutes Synced + Healthy)
+$ kubectl --context kind-platform -n argocd get applications.argoproj.io
+NAME            SYNC STATUS   HEALTH STATUS
+aiops           Synced        Healthy
+argo-rollouts   Synced        Healthy
+ingress-nginx   Synced        Healthy
+observability   Synced        Healthy
+orders-api      Synced        Healthy
+root            Synced        Healthy
+
+$ kubectl --context kind-platform get svc -A -o jsonpath='{range .items[*]}{range .spec.ports[*]}{.nodePort}{"\n"}{end}{end}' | grep -v '^$' | sort -u
+30093
+30094
+31655
+32336
+
+## 4. Images (tags immuables)
+$ kubectl --context kind-platform get pods -A -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | grep -E 'ghcr.io/abi0066' | sort -u
+ghcr.io/abi0066/k8s-aiops-agent:sha-8b80c34
+ghcr.io/abi0066/orders-api:sha-367b5000307eed29f9fd84e5b71604f16e62ce90
+
+## 5. Rollout orders-api
+$ kubectl --context kind-platform -n orders get rollout orders-api -o jsonpath='phase={.status.phase} revision={.metadata.annotations.rollout\.argoproj\.io/revision} limit={.spec.template.spec.containers[0].resources.limits.memory}{"\n"}'
+phase=Healthy revision=1 limit=128Mi
+
+$ kubectl --context kind-platform -n orders get rollout orders-api -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}'
+APP_VERSION=v2
+FAIL_RATE=0
+APP_ENV=demo
+CHAOS_ENABLED=true
+
+$ kubectl --context kind-platform -n orders get rs -l app=orders-api
+NAME                    DESIRED   CURRENT   READY   AGE
+orders-api-54958b964d   5         5         5       20m
+
+ÉCART AVEC LE PLAN : pas de canary de la nouvelle image. Sur un cluster neuf,
+Argo Rollouts déploie la première révision directement (revision=1, un seul
+ReplicaSet). Le canary avec analyse Prometheus n'est prouvé que dans l'ancien
+dépôt (docs/evidence/legacy/orders-gitops/evidence/02 à 05), pas sur cette
+plateforme : il demande une deuxième révision poussée dans main (scripts/
+canary-demo-gitops.sh), donc une PR. Reste à faire.
+
+## 6. Droits de l'agent (kubectl auth can-i, en tant que son ServiceAccount)
+$ kubectl --context kind-platform auth can-i list pods -n orders --as=system:serviceaccount:aiops:aiops-agent
+yes
+
+$ kubectl --context kind-platform auth can-i get pods/log -n orders --as=system:serviceaccount:aiops:aiops-agent
+yes
+
+$ kubectl --context kind-platform auth can-i list events -n orders --as=system:serviceaccount:aiops:aiops-agent
+yes
+
+$ kubectl --context kind-platform auth can-i get rollouts.argoproj.io/orders-api -n orders --as=system:serviceaccount:aiops:aiops-agent
+yes
+
+$ kubectl --context kind-platform auth can-i patch rollouts.argoproj.io/orders-api -n orders --as=system:serviceaccount:aiops:aiops-agent
+no
+
+$ kubectl --context kind-platform auth can-i patch deployments -n orders --as=system:serviceaccount:aiops:aiops-agent
+no
+
+$ kubectl --context kind-platform auth can-i patch deployments -n aiops --as=system:serviceaccount:aiops:aiops-agent
+no
+
+$ kubectl --context kind-platform auth can-i list secrets -n orders --as=system:serviceaccount:aiops:aiops-agent
+no
+
+$ kubectl --context kind-platform auth can-i list pods -n aiops --as=system:serviceaccount:aiops:aiops-agent
+no
+
+Lecture seule sur orders, get sur le seul Rollout orders-api, aucun patch nulle part.
+
+## 7. Démo crash : make demo-crash (journal complet, demo.sh de cette PR)
+Commande lancée : make demo-crash > $SP/demo-crash-2b-v3.log, avec en parallèle
+une requête toutes les 0,5 s sur l'ingress (Host: orders.local) dont on compte les codes.
+$ sed 's/\x1b\[[0-9;]*m//g' /tmp/claude-1000/s/065660283857/scratchpad/demo-crash-2b-v3.log
+[demo] Pod visé : orders/orders-api-54958b964d-ql87j (redémarrages : 0)
+[demo] Scénario : crash (5 fois, exit 1).
+[demo]   [1/5] POST /chaos/crash (le conteneur sort en exit 1)
+[demo]   [2/5] POST /chaos/crash (le conteneur sort en exit 1)
+[demo]   [3/5] POST /chaos/crash (le conteneur sort en exit 1)
+[demo]   [4/5] POST /chaos/crash (le conteneur sort en exit 1)
+[demo]   [5/5] POST /chaos/crash (le conteneur sort en exit 1)
+
+[demo] ============================================================
+[demo]  Dernier arrêt du conteneur
+[demo] ============================================================
+restarts=4 reason=Error exitCode=1
+    Last State:     Terminated
+      Reason:       Error
+      Exit Code:    1
+      Started:      Mon, 07 Dec 2026 15:21:09 +0100
+      Finished:     Mon, 07 Dec 2026 15:21:13 +0100
+    Ready:          False
+    Restart Count:  4
+
+[demo] ============================================================
+[demo]  Événements du pod
+[demo] ============================================================
+LAST SEEN   TYPE      REASON      OBJECT                            MESSAGE
+18m         Normal    Scheduled   pod/orders-api-54958b964d-ql87j   Successfully assigned orders/orders-api-54958b964d-ql87j to platform-worker2
+10s         Normal    Pulled      pod/orders-api-54958b964d-ql87j   Container image "ghcr.io/abi0066/orders-api:sha-367b5000307eed29f9fd84e5b71604f16e62ce90" already present on machine and can be accessed by the pod
+9s          Normal    Created     pod/orders-api-54958b964d-ql87j   Container created
+9s          Normal    Started     pod/orders-api-54958b964d-ql87j   Container started
+3s          Warning   BackOff     pod/orders-api-54958b964d-ql87j   Back-off restarting failed container orders-api in pod orders-api-54958b964d-ql87j_orders(0576c49c-490a-44dd-a71c-5a95948d183b)
+
+[demo] ============================================================
+[demo]  Derniers logs avant l'arrêt
+[demo] ============================================================
+orders-api v2 listening on :3000 (env=demo, fail_rate=0%, chaos=true)
+chaos: crash requested, exiting with code 1
+
+[demo] ============================================================
+[demo]  Alertes Prometheus
+[demo] ============================================================
+  [pending] OrdersApiCrashLooping  orders-api-54958b964d-ql87j
+
+[demo] Diagnostic de l'agent, une fois l'alerte livrée : make last-analysis
+
+$ sort /tmp/claude-1000/s/065660283857/scratchpad/ingress-during-crash.txt | uniq -c
+    484 200
+
+Fenêtre de 7 min qui couvre toute la démo : uniquement des 200, les quatre autres
+pods ont servi pendant les crashs.
+
+## 7 bis. Incident trouvé pendant la capture : 4 workers nginx sur 6 morts
+Un deuxième passage de make demo-crash (mêmes conditions, avant correction) a
+compté ces codes sur l'ingress (000 = pas de réponse en 2 s) :
+$ sort /tmp/claude-1000/s/065660283857/scratchpad/ingress-during-crash-v2.txt | uniq -c
+     36 000
+     25 200
+
+Les échecs n'arrivaient jamais dans le log d'accès de nginx, alors que chaque pod
+répondait 200 en direct. Le contrôleur avait worker_processes 6 (reuseport : une
+socket par worker) mais seulement 2 workers vivants. Extrait du log du contrôleur,
+relevé avant la suppression de son pod (le log est perdu avec le pod) :
+$ cat /tmp/claude-1000/s/065660283857/scratchpad/ingress-incident.txt
+2026/12/07 14:03:02 [alert] 239#239: pthread_create() failed (11: Resource temporarily unavailable)
+2026/12/07 14:03:02 [alert] 238#238: pthread_create() failed (11: Resource temporarily unavailable)
+2026/12/07 14:03:02 [alert] 237#237: pthread_create() failed (11: Resource temporarily unavailable)
+2026/12/07 14:03:02 [alert] 236#236: pthread_create() failed (11: Resource temporarily unavailable)
+2026/12/07 14:03:02 [alert] 28#28: worker process 236 exited with fatal code 2 and cannot be respawned
+2026/12/07 14:03:02 [alert] 28#28: worker process 237 exited with fatal code 2 and cannot be respawned
+2026/12/07 14:03:02 [alert] 28#28: worker process 238 exited with fatal code 2 and cannot be respawned
+2026/12/07 14:03:02 [alert] 28#28: worker process 239 exited with fatal code 2 and cannot be respawned
+
+$ for n in platform-control-plane platform-worker platform-worker2; do podman exec $n sh -c 'echo $(hostname) pids.max=$(cat /sys/fs/cgroup/pids.max)'; done
+platform-control-plane pids.max=2048
+platform-worker pids.max=2048
+platform-worker2 pids.max=2048
+
+Cause probable : pthread_create EAGAIN au reload de 14:03:02, pendant l'amorçage,
+sous la limite de 2048 tâches (threads compris) que podman impose à chaque nœud
+kind (pids_limit par défaut). Le pic n'a pas été mesuré [À VÉRIFIER].
+
+Correction appliquée ici : suppression du pod du contrôleur (le ReplicaSet le
+recrée, rien ne change dans Git), avant le passage de la section 7. Mesure actuelle :
+$ kubectl --context kind-platform -n ingress-nginx exec deploy/ingress-nginx-controller -- sh -c 'ps -o args | grep -c "^nginx: worker process"'
+6
+
+$ for i in $(seq 1 40); do curl -s -o /dev/null -m 2 -w '%{http_code}\n' -H 'Host: orders.local' http://127.0.0.1:8080/api/orders; done | sort | uniq -c
+     40 200
+
+Correction durable : à décider (voir la PR).
+
+Un premier passage, avec l'ancien demo.sh, affichait « command terminated with
+exit code 137 » à chaque crash : c'est kubectl exec dont le processus meurt avec
+le conteneur (exit 1), pas un OOM. demo.sh n'accepte plus que ce cas ou le 202 et
+s'arrête sur toute autre réponse (404 si CHAOS_ENABLED manque).
+
+## 8. Diagnostic de l'agent pour le crash
+$ kubectl --context kind-platform -n aiops logs deploy/aiops-agent --since=2h | grep ANALYSIS_RESULT | grep OrdersApiCrashLooping | grep orders-api-54958b964d-ql87j | tail -1 | sed 's/^.*ANALYSIS_RESULT //' | jq '{timestamp, alertname, pod, verdict, remediation, llm_ok, duration_s}'
+{
+  "timestamp": "2026-12-07T14:22:34.577710+00:00",
+  "alertname": "OrdersApiCrashLooping",
+  "pod": "orders-api-54958b964d-ql87j",
+  "verdict": {
+    "code": "ApplicationError",
+    "cause": "Le processus applicatif s'est terminé lui-même en erreur (le conteneur a quitté avec le code 1). Ce n'est PAS un dépassement mémoire : le kernel n'a pas tué le processus.",
+    "evidence": "reason=Error, exitCode=1, signal=None",
+    "confidence": "high",
+    "recommended_action": "Analyser les logs de l'application pour identifier l'erreur qui a provoqué la sortie du processus."
+  },
+  "remediation": null,
+  "llm_ok": true,
+  "duration_s": 4.31
+}
+
+$ kubectl --context kind-platform -n aiops logs deploy/aiops-agent --since=2h | grep ANALYSIS_RESULT | grep OrdersApiCrashLooping | grep orders-api-54958b964d-ql87j | tail -1 | sed 's/^.*ANALYSIS_RESULT //' | jq -r .analysis | fold -s -w 100
+La cause racine de l'incident est que le processus applicatif s'est terminé lui-même en erreur, ce 
+qui a provoqué un redémarrage en boucle. La preuve déterminante est que le conteneur a quitté avec 
+le code d'erreur 1, comme indiqué dans les logs et les métriques. L'action corrective recommandée 
+est d'analyser les logs de l'application pour identifier l'erreur qui a provoqué la sortie du 
+processus.
+
+## 9. Démo fuite mémoire : make demo-oom (journal complet)
+$ sed 's/\x1b\[[0-9;]*m//g' /tmp/claude-1000/s/065660283857/scratchpad/demo-oom-2b.log
+[demo] Pod visé : orders/orders-api-54958b964d-69k22 (redémarrages : 0)
+[demo] Scénario : fuite mémoire à 2 Mio/s jusqu'à l'OOMKill.
+202 {"chaos":"leak","mb_per_s":2,"leaked_bytes":0}
+[demo]   mémoire (Prometheus) : 41 Mio
+[demo]   mémoire (Prometheus) : 41 Mio
+[demo]   mémoire (Prometheus) : 41 Mio
+[demo]   mémoire (Prometheus) : 41 Mio
+[demo]   mémoire (Prometheus) : 41 Mio
+[demo]   mémoire (Prometheus) : 41 Mio
+[demo]   mémoire (Prometheus) : 76 Mio
+[demo]   mémoire (Prometheus) : 76 Mio
+[demo]   mémoire (Prometheus) : 76 Mio
+[demo]   mémoire (Prometheus) : 116 Mio
+[demo]   mémoire (Prometheus) : 116 Mio
+
+[demo] ============================================================
+[demo]  Dernier arrêt du conteneur
+[demo] ============================================================
+restarts=1 reason=OOMKilled exitCode=137
+    Last State:     Terminated
+      Reason:       OOMKilled
+      Exit Code:    137
+      Started:      Mon, 07 Dec 2026 15:03:05 +0100
+      Finished:     Mon, 07 Dec 2026 15:08:02 +0100
+    Ready:          False
+    Restart Count:  1
+
+[demo] ============================================================
+[demo]  Événements du pod
+[demo] ============================================================
+LAST SEEN   TYPE      REASON      OBJECT                            MESSAGE
+5m2s        Normal    Scheduled   pod/orders-api-54958b964d-69k22   Successfully assigned orders/orders-api-54958b964d-69k22 to platform-worker2
+2s          Normal    Pulled      pod/orders-api-54958b964d-69k22   Container image "ghcr.io/abi0066/orders-api:sha-367b5000307eed29f9fd84e5b71604f16e62ce90" already present on machine and can be accessed by the pod
+2s          Warning   Unhealthy   pod/orders-api-54958b964d-69k22   Readiness probe failed: Get "http://10.244.1.15:3000/ready": read tcp 10.244.1.1:45746->10.244.1.15:3000: read: connection reset by peer
+1s          Normal    Created     pod/orders-api-54958b964d-69k22   Container created
+1s          Normal    Started     pod/orders-api-54958b964d-69k22   Container started
+
+[demo] ============================================================
+[demo]  Derniers logs avant l'arrêt
+[demo] ============================================================
+orders-api v2 listening on :3000 (env=demo, fail_rate=0%, chaos=true)
+chaos: leaking 2 MiB/s
+
+[demo] ============================================================
+[demo]  Alertes Prometheus
+[demo] ============================================================
+  [firing] OrdersApiCrashLooping  orders-api-54958b964d-27wqd
+
+[demo] Diagnostic de l'agent, une fois l'alerte livrée : make last-analysis
+
+Journal produit par make demo-oom avec la sélection de pod de cette PR (pod prêt
+qui a le moins redémarré) : le pod visé n'est pas celui du premier crash.
+
+## 10. Courbe mémoire du pod (échantillons bruts cAdvisor dans Prometheus)
+$ curl -s http://localhost:30093/api/v1/query --data-urlencode 'query=container_memory_working_set_bytes{namespace="orders",pod="orders-api-54958b964d-69k22",container="orders-api"}[2h]' | jq -r '.data.result[] | .metric.id[-12:] as $c | .values[] | "\(.[0] | strftime("%H:%M:%S")) UTC  \(.[1] | tonumber / 1048576 | floor) Mio  (cgroup …\($c))"' | sort
+14:03:05 UTC  0 Mio  (cgroup …24342a.scope)
+14:03:21 UTC  16 Mio  (cgroup …24342a.scope)
+14:03:39 UTC  18 Mio  (cgroup …24342a.scope)
+14:03:57 UTC  18 Mio  (cgroup …24342a.scope)
+14:04:09 UTC  18 Mio  (cgroup …24342a.scope)
+14:04:22 UTC  18 Mio  (cgroup …24342a.scope)
+14:04:41 UTC  18 Mio  (cgroup …24342a.scope)
+14:05:00 UTC  18 Mio  (cgroup …24342a.scope)
+14:05:14 UTC  18 Mio  (cgroup …24342a.scope)
+14:05:29 UTC  18 Mio  (cgroup …24342a.scope)
+14:05:41 UTC  19 Mio  (cgroup …24342a.scope)
+14:05:57 UTC  19 Mio  (cgroup …24342a.scope)
+14:06:10 UTC  41 Mio  (cgroup …24342a.scope)
+14:06:25 UTC  41 Mio  (cgroup …24342a.scope)
+14:06:39 UTC  41 Mio  (cgroup …24342a.scope)
+14:06:53 UTC  41 Mio  (cgroup …24342a.scope)
+14:07:06 UTC  41 Mio  (cgroup …24342a.scope)
+14:07:25 UTC  76 Mio  (cgroup …24342a.scope)
+14:07:45 UTC  116 Mio  (cgroup …24342a.scope)
+14:08:03 UTC  4 Mio  (cgroup …faa89a.scope)
+14:08:16 UTC  26 Mio  (cgroup …faa89a.scope)
+14:08:35 UTC  28 Mio  (cgroup …faa89a.scope)
+14:08:52 UTC  28 Mio  (cgroup …faa89a.scope)
+14:09:18 UTC  29 Mio  (cgroup …faa89a.scope)
+14:09:33 UTC  29 Mio  (cgroup …faa89a.scope)
+14:09:49 UTC  29 Mio  (cgroup …faa89a.scope)
+14:10:05 UTC  30 Mio  (cgroup …faa89a.scope)
+14:10:36 UTC  30 Mio  (cgroup …faa89a.scope)
+14:10:47 UTC  30 Mio  (cgroup …faa89a.scope)
+14:11:01 UTC  30 Mio  (cgroup …faa89a.scope)
+14:11:18 UTC  30 Mio  (cgroup …faa89a.scope)
+14:11:33 UTC  30 Mio  (cgroup …faa89a.scope)
+14:12:04 UTC  30 Mio  (cgroup …faa89a.scope)
+14:12:22 UTC  30 Mio  (cgroup …faa89a.scope)
+14:12:41 UTC  31 Mio  (cgroup …faa89a.scope)
+14:12:54 UTC  31 Mio  (cgroup …faa89a.scope)
+14:13:12 UTC  31 Mio  (cgroup …faa89a.scope)
+14:13:25 UTC  31 Mio  (cgroup …faa89a.scope)
+14:13:51 UTC  31 Mio  (cgroup …faa89a.scope)
+14:14:21 UTC  31 Mio  (cgroup …faa89a.scope)
+14:14:40 UTC  31 Mio  (cgroup …faa89a.scope)
+14:14:56 UTC  31 Mio  (cgroup …faa89a.scope)
+14:15:11 UTC  31 Mio  (cgroup …faa89a.scope)
+14:15:35 UTC  31 Mio  (cgroup …faa89a.scope)
+14:15:53 UTC  32 Mio  (cgroup …faa89a.scope)
+14:16:17 UTC  32 Mio  (cgroup …faa89a.scope)
+14:16:27 UTC  32 Mio  (cgroup …faa89a.scope)
+14:16:45 UTC  32 Mio  (cgroup …faa89a.scope)
+14:16:57 UTC  32 Mio  (cgroup …faa89a.scope)
+14:17:20 UTC  32 Mio  (cgroup …faa89a.scope)
+14:17:35 UTC  32 Mio  (cgroup …faa89a.scope)
+14:17:52 UTC  32 Mio  (cgroup …faa89a.scope)
+14:18:20 UTC  32 Mio  (cgroup …faa89a.scope)
+14:18:50 UTC  33 Mio  (cgroup …faa89a.scope)
+14:19:05 UTC  33 Mio  (cgroup …faa89a.scope)
+14:19:15 UTC  33 Mio  (cgroup …faa89a.scope)
+14:19:28 UTC  33 Mio  (cgroup …faa89a.scope)
+14:19:47 UTC  34 Mio  (cgroup …faa89a.scope)
+14:20:04 UTC  35 Mio  (cgroup …faa89a.scope)
+14:20:21 UTC  36 Mio  (cgroup …faa89a.scope)
+14:20:40 UTC  37 Mio  (cgroup …faa89a.scope)
+14:20:56 UTC  37 Mio  (cgroup …faa89a.scope)
+14:21:14 UTC  37 Mio  (cgroup …faa89a.scope)
+14:21:31 UTC  37 Mio  (cgroup …faa89a.scope)
+14:21:42 UTC  37 Mio  (cgroup …faa89a.scope)
+14:21:54 UTC  37 Mio  (cgroup …faa89a.scope)
+14:22:10 UTC  37 Mio  (cgroup …faa89a.scope)
+14:22:33 UTC  38 Mio  (cgroup …faa89a.scope)
+14:22:48 UTC  37 Mio  (cgroup …faa89a.scope)
+14:23:07 UTC  37 Mio  (cgroup …faa89a.scope)
+14:23:25 UTC  37 Mio  (cgroup …faa89a.scope)
+
+Limite du conteneur : 128Mi. Fuite à 2 Mio/s : 41 -> 76 -> 116 Mio entre 14:07:06
+et 14:07:45, puis le kernel tue le processus (OOMKilled, exit 137, section 9). Le
+conteneur suivant (autre cgroup) repart de 4 Mio. Le passage de 19 à 41 Mio à
+14:06:10, avant la fuite, n'est pas expliqué [À VÉRIFIER].
+
+## 11. Alertes Prometheus (historique de la série ALERTS sur 2 h)
+$ curl -s http://localhost:30093/api/v1/query --data-urlencode 'query=ALERTS{alertstate="firing", namespace="orders"}[2h]' | jq -r '.data.result[] | "\(.metric.alertname)  \(.metric.pod)  firing de \(.values[0][0] | strftime("%H:%M:%S")) à \(.values[-1][0] | strftime("%H:%M:%S")) UTC"'
+OrdersApiCrashLooping  orders-api-54958b964d-27wqd  firing de 14:05:49 à 14:09:19 UTC
+OrdersApiCrashLooping  orders-api-54958b964d-75gmf  firing de 14:14:49 à 14:18:19 UTC
+OrdersApiCrashLooping  orders-api-54958b964d-ql87j  firing de 14:21:34 à 14:23:34 UTC
+OrdersApiOOMKilled  orders-api-54958b964d-69k22  firing de 14:08:19 à 14:17:49 UTC
+
+OrdersApiOOMKilled ne reste en firing que tant que l'OOM est récent (règle et tests
+promtool de #13) ; OrdersApiCrashLooping reste active tant que les redémarrages durent.
+## 12. Diagnostic de l'agent pour l'OOM : conseil Git, aucun patch
+$ kubectl --context kind-platform -n aiops logs deploy/aiops-agent --since=2h | grep ANALYSIS_RESULT | grep OrdersApiOOMKilled | tail -1 | sed 's/^.*ANALYSIS_RESULT //' | jq '{timestamp, alertname, pod, verdict: .verdict.code, confidence: .verdict.confidence, remediation: {status: .remediation.status, rollout: .remediation.rollout, from: .remediation.from, to: .remediation.to, reason: .remediation.reason}, llm_ok, duration_s}'
+{
+  "timestamp": "2026-12-07T14:08:29.577591+00:00",
+  "alertname": "OrdersApiOOMKilled",
+  "pod": "orders-api-54958b964d-69k22",
+  "verdict": "OOMKilled",
+  "confidence": "high",
+  "remediation": {
+    "status": "skipped",
+    "rollout": "orders-api",
+    "from": "128Mi",
+    "to": "192Mi",
+    "reason": "Rollout géré par Argo CD (application orders-api) : l'agent ne patche jamais un Rollout (un patch lancerait un canary). Reporter la limite orders-api: 128Mi -> 192Mi dans Git"
+  },
+  "llm_ok": true,
+  "duration_s": 2.64
+}
+
+$ kubectl --context kind-platform -n aiops logs deploy/aiops-agent --since=2h | grep ANALYSIS_RESULT | grep OrdersApiOOMKilled | tail -1 | sed 's/^.*ANALYSIS_RESULT //' | jq -r .analysis | fold -s -w 100
+La cause racine de l'incident est que le conteneur a été tué par le kernel Kubernetes en raison 
+d'un dépassement de la limite de mémoire (OOMKilled). La preuve déterminante est le champ 
+`reason=OOMKilled` et `exitCode=137` dans l'état du pod. L'action corrective recommandée est 
+d'augmenter la limite de mémoire du conteneur en modifiant la configuration du Rollout orders-api 
+dans Git.
+
+$ kubectl --context kind-platform -n orders get rollout orders-api -o jsonpath='revision={.metadata.annotations.rollout\.argoproj\.io/revision} limit={.spec.template.spec.containers[0].resources.limits.memory} phase={.status.phase}{"\n"}'
+revision=1 limit=128Mi phase=Healthy
+
+$ kubectl --context kind-platform -n argocd get application orders-api -o jsonpath='{.status.sync.status} {.status.health.status}{"\n"}'
+Synced Healthy
+
+Révision et limite inchangées, application toujours Synced : l'agent n'a rien
+patché. La limite 128Mi -> 192Mi est à reporter dans gitops/apps/orders-api/rollout.yaml.
+
+## 13. Mémoire (prise après les démos)
+$ free -h
+               total        used        free      shared  buff/cache   available
+Mem:            30Gi        12Gi       404Mi       1.1Gi        19Gi        18Gi
+Swap:          8.0Gi       7.7Mi       8.0Gi
+
+$ podman stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.MemPerc}}' platform-control-plane platform-worker platform-worker2
+platform-control-plane 1.484GB / 33.2GB 4.47%
+platform-worker 1.072GB / 33.2GB 3.23%
+platform-worker2 1.09GB / 33.2GB 3.28%
+
+$ kubectl --context kind-platform -n aiops exec deploy/ollama -c ollama -- ollama ps
+NAME                ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL              
+qwen2.5-coder:7b    dae161e27b0e    4.8 GB    100% GPU     4096       llamacpp    4 minutes from now    
+
+## 14. CI
+PR #13 (phase 2b) et #14 (bump de l'agent) : les trois checks requis sont verts.
+Run 47833479473 : images-release au merge de #13, qui a publié k8s-aiops-agent:sha-8b80c34.
+Le ruleset main n'exige plus « images (app) ».
+
+$ gh pr checks 13 --repo Abi0066/Production-Grade-Developer-Platform
+images (agent)	pass	34s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47833286269/job/146677487787	
+test	pass	28s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47833286222/job/146677487163	
+validate	pass	46s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47833286269/job/146677487283	
+
+$ gh pr checks 14 --repo Abi0066/Production-Grade-Developer-Platform
+images (agent)	pass	49s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47834206721/job/146680652065	
+test	pass	24s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47834206517/job/146680650857	
+validate	pass	41s	https://github.com/Abi0066/Production-Grade-Developer-Platform/actions/runs/47834206721/job/146680651559	
+
+$ gh run view 47833479473 --repo Abi0066/Production-Grade-Developer-Platform --json conclusion,jobs --jq '"\(.conclusion): \([.jobs[] | "\(.name)=\(.conclusion)"] | join(", "))"'
+success: build (agent, ghcr.io/abi0066/k8s-aiops-agent)=success
+
+$ gh api repos/Abi0066/Production-Grade-Developer-Platform/rulesets/28916960 --jq '[.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context]'
+["test","validate","images (agent)"]
+
