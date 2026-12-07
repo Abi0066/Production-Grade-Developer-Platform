@@ -6,7 +6,7 @@
 misconfigurations:
   - id: KSV-0047
     paths:
-      - monitoring/prometheus/prometheus.yaml
+      - gitops/observability/prometheus/prometheus.yaml
     statement: >-
       Prometheus scrape le kubelet via le proxy de l'API server, ce qui exige
       la sous-ressource nodes/proxy. L'accès direct au kubelet sur :10250 a été

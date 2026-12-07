@@ -4,10 +4,13 @@
 #
 #   scripts shell              -> shellcheck
 #   Dockerfiles                -> hadolint
-#   Prometheus (config, règles d'alerte et leurs tests) -> promtool
+#   Prometheus (config, règles d'alerte, requête d'analyse canary et leurs
+#   tests)                     -> promtool
 #   Alertmanager               -> amtool
-#   manifests Kubernetes       -> kustomize build + kubeconform (schéma de
-#                                 l'API, clés en double), objets Flux compris
+#   manifests de gitops/       -> kustomize build + kubeconform (schéma de
+#                                 l'API, clés en double), objets Argo CD et
+#                                 Argo Rollouts compris
+#   manifests tiers distants   -> empreinte SHA-256 (check-upstream-manifests.sh)
 #   modules Terraform          -> terraform fmt + validate
 #   Dockerfiles, IaC, manifests -> trivy config (durcissement)
 #   workflows GitHub Actions   -> actionlint
@@ -18,16 +21,16 @@
 # moins un échec : on voit tous les problèmes d'un coup.
 #
 set -euo pipefail
-# shellcheck source=scripts/lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=bootstrap/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib.sh"
 cd "$REPO_ROOT"
 
 detect_runtime
 
 # promtool et amtool viennent des images déployées : on valide avec la
 # version même qui lira ces fichiers dans le cluster.
-PROMETHEUS_IMAGE="$(image_in monitoring/prometheus/prometheus.yaml)"
-ALERTMANAGER_IMAGE="$(image_in monitoring/alertmanager/alertmanager-deployment.yaml)"
+PROMETHEUS_IMAGE="$(image_in gitops/observability/prometheus/prometheus.yaml)"
+ALERTMANAGER_IMAGE="$(image_in gitops/observability/alertmanager/alertmanager-deployment.yaml)"
 SHELLCHECK_IMAGE="docker.io/koalaman/shellcheck:v0.11.0"
 HADOLINT_IMAGE="docker.io/hadolint/hadolint:v2.15.1"
 KUBECONFORM_IMAGE="ghcr.io/yannh/kubeconform:v0.8.0"
@@ -59,45 +62,62 @@ check() {
 }
 
 # -x : suit le `source` de lib.sh, pour connaître ses variables et fonctions.
-check "shellcheck" run "$SHELLCHECK_IMAGE" -x scripts/*.sh
+check "shellcheck" run "$SHELLCHECK_IMAGE" -x bootstrap/*.sh scripts/*.sh
 
 check "hadolint" run "$HADOLINT_IMAGE" hadolint app/Dockerfile agent/Dockerfile
 
 # --syntax-only : la configuration référence des fichiers qui n'existent que
 # dans le pod (jeton et certificat du ServiceAccount).
 check "promtool check config" run --entrypoint promtool "$PROMETHEUS_IMAGE" \
-    check config --syntax-only monitoring/prometheus/config.yaml
+    check config --syntax-only gitops/observability/prometheus/config.yaml
 check "promtool check rules" run --entrypoint promtool "$PROMETHEUS_IMAGE" \
-    check rules monitoring/prometheus/rules/alerts.yaml
+    check rules gitops/observability/prometheus/rules/alerts.yaml
 check "promtool test rules" run --entrypoint promtool "$PROMETHEUS_IMAGE" \
-    test rules monitoring/prometheus/tests/alerts_test.yaml
+    test rules gitops/observability/prometheus/tests/alerts_test.yaml \
+    tests/promql/analysis_test.yaml
 
 check "amtool check-config" run --entrypoint amtool "$ALERTMANAGER_IMAGE" \
-    check-config monitoring/alertmanager/alertmanager.yaml
+    check-config gitops/observability/alertmanager/alertmanager.yaml
 
-# On valide ce qui sera réellement appliqué : le rendu de deploy/ par
-# kustomize (le même que `kubectl apply -k deploy` et que Flux), avec les
-# ConfigMaps générées et leurs noms à empreinte. Valider les fichiers un par
-# un laisserait passer un manifest oublié dans un kustomization.yaml, ou un
+# On valide ce qui sera réellement appliqué : le rendu par kustomize de
+# chaque dossier que synchronise une application Argo CD, avec les ConfigMaps
+# générées et leurs noms à empreinte. Valider les fichiers un par un
+# laisserait passer un manifest oublié dans un kustomization.yaml, ou un
 # fichier de configuration introuvable. kubeconform lit le rendu sur son
 # entrée standard (-i).
 # -strict refuse les champs inconnus et les clés en double, qu'un
 # `kubectl apply` ignorerait sans rien dire.
-validate_render() {
-    run "$KUSTOMIZE_IMAGE" build deploy \
-        | run -i "$KUBECONFORM_IMAGE" -strict -summary
-}
-check "kustomize build + kubeconform" validate_render
-
-# Les objets de Flux (GitRepository, Kustomization) ne font pas partie de
-# l'API standard : kubeconform n'a pas leur schéma par défaut. Le catalogue
-# communautaire CRDs-catalog les publie, épinglé ici à un commit pour que la
-# validation ne change pas sans nous.
+#
+# Les objets d'Argo CD (Application) et d'Argo Rollouts (Rollout,
+# AnalysisTemplate) ne font pas partie de l'API standard : kubeconform n'a pas
+# leur schéma par défaut. Le catalogue communautaire CRDs-catalog les publie,
+# épinglé ici à un commit pour que la validation ne change pas sans nous.
 CRDS_CATALOG="https://raw.githubusercontent.com/datreeio/CRDs-catalog/501527ab9c40c827144c8f45945b25a023e344ce"
-check "kubeconform (objets Flux)" run "$KUBECONFORM_IMAGE" -strict -summary \
-    -schema-location default \
-    -schema-location "$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
-    deploy/flux-sync.yaml
+# Les CustomResourceDefinition elles-mêmes (celles d'Argo Rollouts) n'ont pas
+# de schéma dans le catalogue par défaut de kubeconform : elles viennent telles
+# quelles de la release auditée (empreinte vérifiée plus bas), on les saute.
+kubeconform_stdin() {
+    run -i "$KUBECONFORM_IMAGE" -strict -summary \
+        -skip CustomResourceDefinition \
+        -schema-location default \
+        -schema-location "$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+}
+# Les dossiers de gitops/platform/ ne contiennent qu'une ressource distante :
+# kustomize la télécharge, comme le fera le repo-server d'Argo CD.
+validate_render() {
+    run "$KUSTOMIZE_IMAGE" build "$1" | kubeconform_stdin
+}
+for dir in gitops/applications gitops/platform/* gitops/observability gitops/aiops gitops/apps/*; do
+    check "kustomize build + kubeconform ($dir)" validate_render "$dir"
+done
+# L'application racine n'est pas un dossier kustomize : up.sh l'applique
+# après avoir remplacé __GITOPS_REVISION__.
+validate_file() {
+    kubeconform_stdin < "$1"
+}
+check "kubeconform (gitops/root-app.yaml)" validate_file gitops/root-app.yaml
+
+check "manifests tiers (empreintes)" "$REPO_ROOT/scripts/check-upstream-manifests.sh"
 
 # terraform init écrit dans le répertoire (.terraform/) : on travaille sur
 # une copie, à l'intérieur du conteneur. init télécharge le provider AWS
@@ -121,10 +141,9 @@ check "trivy config" run --entrypoint trivy "$TRIVY_IMAGE" config \
 
 # actionlint vérifie la syntaxe des workflows, les expressions ${{ }} et,
 # avec le shellcheck embarqué dans l'image, les scripts des étapes `run:`.
-# Fichiers passés explicitement : sans argument, actionlint cherche la racine
-# du dépôt git au-dessus de /src, et n'en trouve pas depuis ce sous-dossier
-# de la plateforme.
-check "actionlint" run "$ACTIONLINT_IMAGE" -no-color .github/workflows/*.yml
+# Sans argument, actionlint trouve les workflows depuis la racine du dépôt
+# git (/src).
+check "actionlint" run "$ACTIONLINT_IMAGE" -no-color
 
 echo
 if [[ ${#FAILED[@]} -gt 0 ]]; then
