@@ -35,20 +35,12 @@ jobs:
           cache-dependency-path: |
             agent/requirements.txt
             agent/requirements-dev.txt
-            app/requirements.txt
 
       - name: Installer les dépendances
-        run: pip install -r requirements.txt -r requirements-dev.txt -r ../app/requirements.txt
+        run: pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Lint (ruff)
-        run: ruff check . ../app
+        run: ruff check .
 
       - name: Tests (pytest)
         run: pytest -q
-
-      # L'application de démonstration a son propre contrat (endpoints,
-      # métriques, /oom) et s'importe comme un module autonome : elle est donc
-      # testée depuis son propre dossier, pas depuis agent/.
-      - name: Tests (application de démonstration)
-        working-directory: app
-        run: python -m pytest -q

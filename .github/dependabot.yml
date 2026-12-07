@@ -5,8 +5,7 @@
 # deviennent vulnérables en silence ; Dependabot propose la mise à jour, la CI
 # dit si elle est sûre, et le CHANGELOG garde la trace.
 #
-# Les images de base sont épinglées par digest (voir app/Dockerfile et
-# agent/Dockerfile). L'écosystème "docker" met à jour le tag ET le digest :
+# L'image de base est épinglée par digest (voir agent/Dockerfile). L'écosystème "docker" met à jour le tag ET le digest :
 # c'est ce qui évite le piège « épinglé pour toujours, vulnérable pour
 # toujours ».
 version: 2
@@ -27,26 +26,7 @@ updates:
       agent-python:
         patterns: ["*"]
 
-  - package-ecosystem: pip
-    directory: "/app"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore(deps)"
-    groups:
-      app-python:
-        patterns: ["*"]
-
   # --- Images de base ------------------------------------------------------
-  - package-ecosystem: docker
-    directory: "/app"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 3
-    commit-message:
-      prefix: "chore(deps)"
-
   - package-ecosystem: docker
     directory: "/agent"
     schedule:

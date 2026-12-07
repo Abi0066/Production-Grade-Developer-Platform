@@ -52,18 +52,18 @@ image_in() {
     awk '$1 == "image:" { print $2; exit }' "$REPO_ROOT/$1"
 }
 
-# Nos deux images, publiées sur GHCR (ou construites localement par make build).
-DEMO_APP_IMAGE="$(image_in gitops/apps/demo-app/demo-app.yaml)"
+# Notre image, publiée sur GHCR (ou construite localement par make build).
+# orders-api vient de son propre dépôt : c'est une image tierce ici.
 AGENT_IMAGE="$(image_in gitops/aiops/aiops-agent.yaml)"
 
-# Images publiques du cluster : toutes celles des manifests, sauf les nôtres.
+# Images publiques du cluster : toutes celles des manifests, sauf la nôtre.
 #
-# Depuis l'étape 6, les nôtres portent un nom de registre (ghcr.io/...) : sans
-# cette exclusion, elles seraient tirées comme des images tierces au lieu
-# d'être construites par `make build`.
+# La nôtre porte un nom de registre (ghcr.io/...) : sans cette exclusion, elle
+# serait tirée comme une image tierce au lieu d'être construite par
+# `make build`.
 third_party_images() {
     find "$REPO_ROOT/gitops" -name '*.yaml' -exec \
-        awk -v ours="$DEMO_APP_IMAGE $AGENT_IMAGE" '
+        awk -v ours="$AGENT_IMAGE" '
             BEGIN { n = split(ours, a, " "); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
             $1 == "image:" && $2 !~ /^localhost\// && !($2 in keep) { print $2 }
         ' {} + | sort -u
@@ -138,14 +138,12 @@ prepare_cluster() {
     # Les images publiques que l'hôte n'a pas encore (make build ne les a pas
     # tirées) seront tirées par le kubelet.
     log "Chargement des images dans le nœud..."
-    for image in "$DEMO_APP_IMAGE" "$AGENT_IMAGE"; do
-        if "$RUNTIME" image inspect "$image" >/dev/null 2>&1; then
-            load_image "$image"
-        else
-            warn "Image absente en local : $image"
-            warn "Le nœud la tirera depuis le registre (make build pour le hors-ligne)."
-        fi
-    done
+    if "$RUNTIME" image inspect "$AGENT_IMAGE" >/dev/null 2>&1; then
+        load_image "$AGENT_IMAGE"
+    else
+        warn "Image absente en local : $AGENT_IMAGE"
+        warn "Le nœud la tirera depuis le registre (make build pour le hors-ligne)."
+    fi
     while read -r image; do
         if "$RUNTIME" image inspect "$image" >/dev/null 2>&1; then
             load_image "$image"
@@ -158,14 +156,13 @@ print_access() {
     log "Argo CD     :  kubectl -n argocd port-forward svc/argocd-server 8081:443"
     log "               puis https://localhost:8081 (admin / make argocd-password)"
     log "orders-api  : curl -H 'Host: orders.local' http://localhost:8080/api/orders"
-    log "Application : http://localhost:30090/health"
     log "Prometheus  : http://localhost:30093"
     log "Grafana     : http://localhost:30094  (admin / make grafana-password)"
     log
     log "Agent IA        :  kubectl -n $NAMESPACE port-forward svc/aiops-agent 8080"
     log
-    log "Tester un crash :  curl http://localhost:30090/crash"
-    log "Tester un OOM   :  curl http://localhost:30090/oom"
-    log "Voir les logs   :  kubectl -n $NAMESPACE logs -l app=demo-app"
+    log "Tester un crash :  make demo-crash   (un pod d'orders-api)"
+    log "Tester un OOM   :  make demo-oom"
+    log "Voir les logs   :  kubectl -n orders logs -l app=orders-api --prefix"
     log "Logs de l'agent :  kubectl -n $NAMESPACE logs -l app=aiops-agent -f"
 }

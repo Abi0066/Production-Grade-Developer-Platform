@@ -1,4 +1,5 @@
-# Publication des images de l'agent et de l'application de démonstration.
+# Publication de l'image de l'agent. orders-api publie la sienne depuis son
+# propre dépôt (signée par cosign) ; demo-app a disparu en phase 2b.
 #
 # Repris de k8s-aiops-agent (phase 1), sans le job `bump` :
 #
@@ -11,15 +12,14 @@
 #   L'ancien job poussait directement sur main avec une deploy key exemptée
 #   des checks. Le ruleset `main` de ce dépôt exige une pull request pour
 #   tout changement, sans exception : le tag déployé change donc par un
-#   commit de release dans une PR (gitops/aiops/aiops-agent.yaml,
-#   gitops/apps/demo-app/demo-app.yaml), relu comme le reste. Argo CD
+#   commit de release dans une PR (gitops/aiops/aiops-agent.yaml), relu
+#   comme le reste. Argo CD
 #   applique ce commit une fois fusionné.
 #
-# Prérequis [À VÉRIFIER au premier passage sur main] : les paquets GHCR
-# k8s-aiops-agent et k8s-aiops-demo-app ont été créés par le dépôt
-# k8s-aiops-agent. Pour que le GITHUB_TOKEN de ce dépôt y écrive, chaque
-# paquet doit lui donner le rôle Write (Package settings > Manage Actions
-# access). Sans cela, `docker push` répond 403.
+# Prérequis : le paquet GHCR k8s-aiops-agent a été créé par le dépôt
+# k8s-aiops-agent. Pour que le GITHUB_TOKEN de ce dépôt y écrive, le paquet
+# lui donne le rôle Write (Package settings > Manage Actions access). Sans
+# cela, `docker push` répond 403.
 
 name: images-release
 
@@ -27,7 +27,6 @@ on:
   push:
     branches: [main]
     paths:
-      - "app/**"
       - "agent/**"
       - ".github/workflows/images-release.yml"
   # Permet de publier une image sans changer de code (démonstration, dépannage).
@@ -50,13 +49,12 @@ jobs:
       contents: read
       packages: write
     strategy:
-      # Chaque image est publiée indépendamment : l'échec de l'une (CVE,
-      # droits GHCR) n'annule pas la publication de l'autre.
+      # Une matrice d'une seule image : garder la forme permet d'en ajouter
+      # une sans réécrire le job. fail-fast: false, pour que l'échec de l'une
+      # (CVE, droits GHCR) n'annule jamais la publication d'une autre.
       fail-fast: false
       matrix:
         include:
-          - context: app
-            image: ghcr.io/abi0066/k8s-aiops-demo-app
           - context: agent
             image: ghcr.io/abi0066/k8s-aiops-agent
     env:

@@ -40,11 +40,6 @@ nodes:
         protocol: TCP
       # Les NodePorts écoutent sur tous les nœuds : les mapper sur le
       # control-plane suffit, kube-proxy route vers le pod où qu'il soit.
-      # Application de démonstration (jusqu'à la phase 2b)
-      - containerPort: 30090
-        hostPort: 30090
-        listenAddress: "127.0.0.1"
-        protocol: TCP
       # Prometheus
       - containerPort: 30093
         hostPort: 30093

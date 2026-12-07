@@ -11,7 +11,7 @@
 
 name: infra-ci
 
-# Pas de filtre `paths:` : `validate`, `images (app)` et `images (agent)` sont
+# Pas de filtre `paths:` : `validate` et `images (agent)` sont
 # des checks requis du ruleset `main` (voir agent-ci.yml).
 on:
   push:
@@ -38,7 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        context: [app, agent]
+        # Le nom du check, `images (agent)`, est requis par le ruleset main.
+        context: [agent]
     steps:
       - uses: actions/checkout@v7
 

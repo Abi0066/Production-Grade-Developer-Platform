@@ -51,11 +51,11 @@ down:
 build:
 	@./scripts/build-images.sh
 
-## demo-crash : provoque un crash applicatif et affiche le diagnostic
+## demo-crash : fait crasher un pod d'orders-api (CrashLoopBackOff)
 demo-crash:
 	@./scripts/demo.sh crash
 
-## demo-oom : provoque un OOMKill et affiche le diagnostic
+## demo-oom : fuite mémoire sur un pod d'orders-api jusqu'à l'OOMKill
 demo-oom:
 	@./scripts/demo.sh oom
 
@@ -79,9 +79,9 @@ argocd-password:
 	@kubectl -n argocd get secret argocd-initial-admin-secret \
 		-o jsonpath='{.data.password}' | base64 -d; echo
 
-## logs : logs de tous les pods du namespace
+## logs : logs des pods d'orders-api
 logs:
-	@kubectl -n $(NAMESPACE) logs -l app=demo-app --tail=50 --all-containers --prefix
+	@kubectl -n orders logs -l app=orders-api --tail=50 --prefix
 
 ## agent-logs : logs de l'agent IA (suivi en continu)
 agent-logs:
@@ -112,7 +112,6 @@ grafana-password:
 ## ports : affiche les URL d'accès aux services
 ports:
 	@echo "  orders-api  : curl -H 'Host: orders.local' http://localhost:8080/api/orders"
-	@echo "  Application : http://localhost:30090/health"
 	@echo "  Prometheus  : http://localhost:30093"
 	@echo "  Grafana     : http://localhost:30094  (admin / make grafana-password)"
 	@echo "  Argo CD     : kubectl -n argocd port-forward svc/argocd-server 8081:443"

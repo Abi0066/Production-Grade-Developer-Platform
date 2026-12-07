@@ -40,17 +40,15 @@ fi
 # ---------------------------------------------------------------------------
 # 3. Nettoyage des images locales du projet
 # ---------------------------------------------------------------------------
-# Option --images (make clean-images) : supprime aussi les deux images
-# construites par le projet. Elles sont régénérables avec `make build`, donc
-# les supprimer est sans risque. Les images publiques (Prometheus, Ollama...)
+# Option --images (make clean-images) : supprime aussi l'image construite par
+# le projet (l'agent). Elle est régénérable avec `make build`, donc la
+# supprimer est sans risque. Les images publiques (Prometheus, Ollama...)
 # restent sur l'hôte : les retélécharger coûterait plusieurs Go.
 if [[ "${1:-}" == "--images" ]]; then
     log "Suppression des images locales du projet..."
-    for image in "$DEMO_APP_IMAGE" "$AGENT_IMAGE"; do
-        if "$RUNTIME" image inspect "$image" >/dev/null 2>&1; then
-            "$RUNTIME" rmi "$image" >/dev/null && log "  supprimée : $image"
-        fi
-    done
+    if "$RUNTIME" image inspect "$AGENT_IMAGE" >/dev/null 2>&1; then
+        "$RUNTIME" rmi "$AGENT_IMAGE" >/dev/null && log "  supprimée : $AGENT_IMAGE"
+    fi
 fi
 
 echo
