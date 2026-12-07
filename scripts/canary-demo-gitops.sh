@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Same two scenarios as scripts/demo.sh, but released through Git: every step is
+# Same two scenarios as scripts/canary-demo.sh, but released through Git: every step is
 # a commit + push, ArgoCD reconciles, Argo Rollouts runs the canary.
 #
-#   ./scripts/demo-gitops.sh
+#   ./scripts/canary-demo-gitops.sh
 #
-# Evidence lands in docs/evidence/06..08-*.txt. Requires the ArgoCD Application
+# Evidence lands in docs/evidence/canary/06..08-*.txt. Requires the ArgoCD Application
 # (gitops/applications/orders-api.yaml) and a pushable origin.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH"
 
-EV=docs/evidence
+EV=docs/evidence/canary
 mkdir -p "$EV"
 KRO="kubectl argo rollouts"
 NS=orders

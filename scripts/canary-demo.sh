@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end demo, from a clean baseline to a captured automatic rollback.
 #
-#   ./scripts/demo.sh
+#   ./scripts/canary-demo.sh
 #
 # Scenario A: v2 is healthy  -> canary goes 20% -> 50% -> 100%, AnalysisRun Successful
 # Scenario B: v3 fails 100%  -> success-rate drops to 0, AnalysisRun Failed,
@@ -13,7 +13,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH"
 
-EV=docs/evidence
+EV=docs/evidence/canary
 mkdir -p "$EV"
 KRO="kubectl argo rollouts"
 NS=orders
