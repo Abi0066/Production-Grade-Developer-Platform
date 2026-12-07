@@ -97,6 +97,43 @@ scrape_configs:
     static_configs:
       - targets: ["kube-state-metrics.aiops.svc.cluster.local:8080"]
 
+  # Les pods qui demandent à être scrapés (annotations prometheus.io/*), un
+  # par un : c'est ce dont l'analyse canary d'Argo Rollouts a besoin. Chaque
+  # série doit porter le label `rollouts_pod_template_hash` du pod, pour
+  # séparer le trafic du canary de celui de la version stable. Un scrape par
+  # Service mélangerait les deux.
+  #
+  # Ce job remplace le `kubernetes-pods` du chart Helm qu'utilisait
+  # orders-gitops (phase 2) : mêmes annotations, mêmes labels.
+  - job_name: kubernetes-pods
+    kubernetes_sd_configs:
+      - role: pod
+    relabel_configs:
+      # Seulement les pods annotés prometheus.io/scrape: "true".
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: "true"
+      # Un pod qui n'est pas Running (Pending, terminé) n'a rien à exposer.
+      - source_labels: [__meta_kubernetes_pod_phase]
+        action: keep
+        regex: Running
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        action: replace
+        regex: (.+)
+        target_label: __metrics_path__
+      - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        action: replace
+        regex: ([^:]+)(?::\d+)?;(\d+)
+        replacement: $1:$2
+        target_label: __address__
+      # Tous les labels du pod, dont app et rollouts_pod_template_hash.
+      - action: labelmap
+        regex: __meta_kubernetes_pod_label_(.+)
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
   # Les métriques du kubelet de chaque nœud (pods lancés, opérations du
   # runtime, volumes...). Pas indispensable à la démonstration, mais c'est la
   # base d'une vraie supervision de cluster.

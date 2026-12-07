@@ -16,7 +16,7 @@ spec:
       labels:
         app: orders-api
       annotations:
-        # Consumed by the prometheus-server chart's kubernetes-pods job, which
+        # Consumed by the kubernetes-pods job of gitops/observability/prometheus, which
         # labelmaps pod labels -- that is how rollouts_pod_template_hash ends up
         # in Prometheus and how the AnalysisTemplate can isolate the canary.
         prometheus.io/scrape: "true"

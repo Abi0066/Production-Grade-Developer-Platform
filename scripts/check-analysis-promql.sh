@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sanity-check the AnalysisTemplate PromQL against the live Prometheus.
 set -u
-kubectl port-forward -n monitoring svc/prometheus-server 9090:80 >/tmp/pf-prom.log 2>&1 &
+kubectl port-forward -n aiops svc/prometheus 9090:9090 >/tmp/pf-prom.log 2>&1 &
 PF=$!
 trap 'kill $PF 2>/dev/null' EXIT
 for i in $(seq 1 40); do curl -sf http://127.0.0.1:9090/-/ready >/dev/null 2>&1 && break; sleep 0.25; done

@@ -40,7 +40,7 @@ spec:
       successCondition: result[0] >= 0.95
       provider:
         prometheus:
-          address: http://prometheus-server.monitoring.svc.cluster.local
+          address: http://prometheus.aiops.svc.cluster.local:9090
           query: |
             (
               (sum(rate(http_requests_total{namespace="orders",route="/api/orders",status=~"2..",rollouts_pod_template_hash="{{args.canary-hash}}"}[2m])) or on() vector(0))
@@ -59,6 +59,6 @@ spec:
       successCondition: result[0] > 0
       provider:
         prometheus:
-          address: http://prometheus-server.monitoring.svc.cluster.local
+          address: http://prometheus.aiops.svc.cluster.local:9090
           query: |
             sum(rate(http_requests_total{namespace="orders",route="/api/orders",rollouts_pod_template_hash="{{args.canary-hash}}"}[2m]))
