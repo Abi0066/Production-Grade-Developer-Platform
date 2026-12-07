@@ -58,8 +58,10 @@ check_inotify() {
 install_argocd() {
     local dir
     dir="$(mktemp -d)"
+    # Un trap RETURN survit à la fonction qui le pose : il se retire lui-même,
+    # sinon il se redéclenche au retour de main() et fait échouer le script.
     # shellcheck disable=SC2064
-    trap "rm -r -- '$dir'" RETURN
+    trap "rm -rf -- '$dir'; trap - RETURN" RETURN
     log "Installation d'Argo CD ${ARGOCD_VERSION}..."
     curl -fsSL --retry 3 -o "$dir/install.yaml" \
         "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
