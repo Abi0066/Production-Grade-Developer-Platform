@@ -23,6 +23,7 @@ from app.remediation import (
     compute_new_limit,
     format_remediation_for_prompt,
     owner_deployment_name,
+    owner_rollout_name,
     remediate,
 )
 
@@ -348,8 +349,125 @@ def test_api_error_is_reported_not_raised():
 
 
 # ---------------------------------------------------------------------------
+# Pods d'un Rollout Argo : lecture seule, conseil à reporter dans Git
+# ---------------------------------------------------------------------------
+ROLLOUT_TRACKING = {
+    "argocd.argoproj.io/tracking-id": "orders-api:argoproj.io/Rollout:orders/orders-api"
+}
+
+
+def make_rollout_pod():
+    """Un pod OOMKilled d'orders-api, créé par le ReplicaSet d'un Rollout."""
+    pod = make_pod(name="orders-api-6b8f9d7c4-xk2lp", rs="orders-api-6b8f9d7c4")
+    pod.metadata.namespace = "orders"
+    pod.metadata.labels = {"app": "orders-api", "rollouts-pod-template-hash": "6b8f9d7c4"}
+    return pod
+
+
+def make_rollout(memory="128Mi", annotations=None, selector=None):
+    return {
+        "metadata": {"name": "orders-api", "namespace": "orders", "annotations": annotations},
+        "spec": {
+            "selector": {"matchLabels": selector or {"app": "orders-api"}},
+            "template": {
+                "spec": {
+                    "containers": [
+                        {"name": "orders-api", "resources": {"limits": {"memory": memory}}}
+                    ]
+                }
+            },
+        },
+    }
+
+
+class FakeCustomObjects:
+    """Imite `get_namespaced_custom_object` ; enregistre chaque lecture."""
+
+    def __init__(self, rollout=None, error=None):
+        self.rollout = rollout
+        self.error = error
+        self.reads = []
+
+    async def get_namespaced_custom_object(self, group, version, namespace, plural, name, **_):
+        self.reads.append((group, version, namespace, plural, name))
+        if self.error:
+            raise self.error
+        return self.rollout
+
+
+def run_rollout(custom, config=LIVE, apps=None):
+    apps = apps or FakeAppsV1()
+    action = asyncio.run(
+        remediate(apps, make_rollout_pod(), OOM, "orders-api", config, now=NOW,
+                  custom_objects=custom)
+    )
+    return action, apps
+
+
+@pytest.mark.parametrize(
+    "config", [LIVE, AutohealConfig(enabled=True, dry_run=True)], ids=["real", "dry-run"]
+)
+def test_rollout_is_never_patched_and_the_reason_says_what_to_put_in_git(config):
+    custom = FakeCustomObjects(make_rollout(annotations=ROLLOUT_TRACKING))
+    action, apps = run_rollout(custom, config=config)
+    assert apps.patches == []
+    assert custom.reads == [("argoproj.io", "v1alpha1", "orders", "rollouts", "orders-api")]
+    assert action["status"] == "skipped"
+    assert action["rollout"] == "orders-api"
+    assert (action["from"], action["to"]) == ("128Mi", "192Mi")
+    assert "Rollout géré par Argo CD (application orders-api)" in action["reason"]
+    assert "orders-api: 128Mi -> 192Mi dans Git" in action["reason"]
+
+
+def test_rollout_without_argocd_is_still_not_patched():
+    action, apps = run_rollout(FakeCustomObjects(make_rollout()))
+    assert apps.patches == []
+    assert action["status"] == "skipped"
+    assert action["reason"].startswith("Rollout orders-api : l'agent ne patche jamais")
+
+
+def test_rollout_whose_selector_does_not_match_pod_skips():
+    action, _ = run_rollout(FakeCustomObjects(make_rollout(selector={"app": "other"})))
+    assert action["status"] == "skipped"
+    assert "ne sélectionne pas ce pod" in action["reason"]
+
+
+def test_rollout_cap_reached_skips():
+    action, _ = run_rollout(FakeCustomObjects(make_rollout(memory="512Mi")))
+    assert action["status"] == "skipped"
+    assert "plafond atteint" in action["reason"]
+
+
+def test_rollout_read_error_is_reported_not_raised():
+    err = RuntimeError("forbidden")
+    err.status, err.reason = 403, "Forbidden"
+    action, _ = run_rollout(FakeCustomObjects(error=err))
+    assert action["status"] == "failed"
+    assert action["reason"] == "lecture du Rollout impossible : HTTP 403 Forbidden"
+
+
+def test_rollout_without_client_fails_cleanly():
+    action, _ = run_rollout(None)
+    assert action["status"] == "failed"
+
+
+def test_disabled_autoheal_does_not_read_the_rollout():
+    custom = FakeCustomObjects(make_rollout())
+    action, _ = run_rollout(custom, config=AutohealConfig())
+    assert action["status"] == "disabled"
+    assert custom.reads == []
+
+
+# ---------------------------------------------------------------------------
 # Briques
 # ---------------------------------------------------------------------------
+def test_owner_rollout_name_uses_the_rollouts_label():
+    assert owner_rollout_name(make_rollout_pod()) == "orders-api"
+    # Un pod de Rollout n'a pas de `pod-template-hash` : ce n'est pas un
+    # pod de Deployment, et inversement.
+    assert owner_deployment_name(make_rollout_pod()) is None
+    assert owner_rollout_name(make_pod()) is None
+
 def test_owner_deployment_name_strips_the_template_hash():
     assert owner_deployment_name(make_pod()) == "demo-app"
 

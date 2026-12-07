@@ -63,6 +63,7 @@ from .models import Alert, AlertGroup
 from .remediation import (
     AutohealConfig,
     build_apps_client,
+    build_custom_objects_client,
     format_remediation_for_prompt,
     remediate,
 )
@@ -132,6 +133,7 @@ log = logging.getLogger("aiops-agent")
 # à chaque requête serait coûteux (nouvelle connexion TLS à chaque fois).
 core_v1 = None
 apps_v1 = None
+custom_objects = None
 http_client: httpx.AsyncClient | None = None
 
 # Empreintes des alertes récemment prises en charge -> instant (monotonic).
@@ -152,7 +154,7 @@ async def lifespan(_app: FastAPI):
     `lifespan` remplace `@app.on_event("startup"/"shutdown")`, déprécié
     par FastAPI.
     """
-    global core_v1, apps_v1, http_client
+    global core_v1, apps_v1, custom_objects, http_client
 
     log.info("Démarrage de l'agent IA")
     log.info("  Ollama     : %s (modèle : %s)", OLLAMA_URL, OLLAMA_MODEL)
@@ -162,6 +164,7 @@ async def lifespan(_app: FastAPI):
 
     core_v1 = await build_k8s_client()
     apps_v1 = build_apps_client(core_v1)
+    custom_objects = build_custom_objects_client(core_v1)
 
     # timeout=None pour httpx : le timeout par défaut (5 s) est trop court
     # pour l'appel au LLM, qui peut prendre une minute. On gère donc les
@@ -640,7 +643,9 @@ async def analyze_one_alert(alert: Alert) -> None:
     # même si Ollama est en panne. Le LLM reçoit ensuite la décision prise,
     # pour l'expliquer.
     container = (evidence.last_termination or {}).get("container")
-    action = await remediate(apps_v1, pod, verdict, container, AUTOHEAL)
+    action = await remediate(
+        apps_v1, pod, verdict, container, AUTOHEAL, custom_objects=custom_objects
+    )
     if action is not None:
         log.info("Auto-guérison : %s", json.dumps(action, ensure_ascii=False))
         verdict_block += "\n\n" + format_remediation_for_prompt(action)

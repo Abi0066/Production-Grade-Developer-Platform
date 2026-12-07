@@ -46,6 +46,11 @@ Les garde-fous
    bloquerait l'action suivante pendant tout le cooldown. Le correctif
    tournerait en rond. L'agent s'abstient donc et dit quelle valeur reporter
    dans Git. Le dry-run reste permis : il ne modifie rien.
+8. **Jamais de patch sur un Rollout Argo.** Changer le gabarit de pod d'un
+   Rollout lance un canary complet (analyse comprise), et le Rollout est de
+   toute façon décrit dans Git. L'agent lit le Rollout (lecture seule), calcule
+   la nouvelle limite avec les mêmes règles, et dit quelle valeur reporter
+   dans Git. Pas même un dry-run : il n'y a rien à faire valider au serveur.
 """
 
 from __future__ import annotations
@@ -85,6 +90,12 @@ STRATEGIC_MERGE = "application/strategic-merge-patch+json"
 # l'agent, fixe la valeur. Sa valeur commence par le nom de l'application :
 #   orders-api:apps/Deployment:orders/orders-api
 ARGOCD_TRACKING_ANNOTATION = "argocd.argoproj.io/tracking-id"
+
+# Label posé par Argo Rollouts sur les pods qu'il crée, à la place du
+# `pod-template-hash` d'un Deployment. Son ReplicaSet s'appelle
+# `<rollout>-<hash>`.
+ROLLOUT_HASH_LABEL = "rollouts-pod-template-hash"
+ROLLOUT_API = {"group": "argoproj.io", "version": "v1alpha1", "plural": "rollouts"}
 
 MI = 1024**2
 
@@ -154,6 +165,11 @@ def build_apps_client(core_v1) -> aio_client.AppsV1Api:
     return aio_client.AppsV1Api(core_v1.api_client)
 
 
+def build_custom_objects_client(core_v1) -> aio_client.CustomObjectsApi:
+    """Client des ressources personnalisées (Rollouts), même connexion."""
+    return aio_client.CustomObjectsApi(core_v1.api_client)
+
+
 def is_eligible(verdict: Optional[Verdict]) -> bool:
     """Seul un OOMKilled certain déclenche une action."""
     return verdict is not None and verdict.code == "OOMKilled" and verdict.confidence == "high"
@@ -180,16 +196,37 @@ def owner_deployment_name(pod) -> Optional[str]:
     return replica_set.name[: -len(suffix)]
 
 
+def owner_rollout_name(pod) -> Optional[str]:
+    """Nom du Rollout Argo qui a créé le pod, ou None.
+
+    Même déduction que `owner_deployment_name`, avec le label d'Argo
+    Rollouts. Elle est vérifiée ensuite sur le Rollout lui-même.
+    """
+    owners = pod.metadata.owner_references or []
+    replica_set = next((o for o in owners if o.kind == "ReplicaSet" and o.controller), None)
+    template_hash = (pod.metadata.labels or {}).get(ROLLOUT_HASH_LABEL)
+    if replica_set is None or not template_hash:
+        return None
+    suffix = f"-{template_hash}"
+    if not replica_set.name.endswith(suffix):
+        return None
+    return replica_set.name[: -len(suffix)]
+
+
+def _argocd_app(annotations: Optional[Mapping[str, str]]) -> Optional[str]:
+    tracking = (annotations or {}).get(ARGOCD_TRACKING_ANNOTATION)
+    if tracking is None:
+        return None
+    return tracking.split(":", 1)[0] or "inconnue"
+
+
 def argocd_application(deployment: Any) -> Optional[str]:
     """Nom de l'application Argo CD qui gère ce Deployment, ou None.
 
     Lu dans l'annotation de suivi d'Argo CD. Une valeur vide ou mal formée
     compte comme « géré » quand même : dans le doute, l'agent s'abstient.
     """
-    tracking = (deployment.metadata.annotations or {}).get(ARGOCD_TRACKING_ANNOTATION)
-    if tracking is None:
-        return None
-    return tracking.split(":", 1)[0] or "inconnue"
+    return _argocd_app(deployment.metadata.annotations)
 
 
 def compute_new_limit(current: str, factor: float, maximum: str) -> Optional[str]:
@@ -237,6 +274,7 @@ async def remediate(
     container: Optional[str],
     config: AutohealConfig,
     now: Optional[datetime] = None,
+    custom_objects=None,
 ) -> Optional[Dict[str, Any]]:
     """Décide et applique l'action corrective pour un incident.
 
@@ -267,6 +305,11 @@ async def remediate(
 
     if not config.enabled:
         return done("disabled", "auto-guérison désactivée (AUTOHEAL_ENABLED)")
+
+    rollout = owner_rollout_name(pod)
+    if rollout is not None:
+        return await _advise_rollout(custom_objects, pod, rollout, container, config, action, done)
+
     if apps_v1 is None:
         return done("failed", "client Kubernetes non initialisé")
 
@@ -373,6 +416,58 @@ async def remediate(
             )
         return done("dry-run", reason)
     return done("applied")
+
+
+async def _advise_rollout(custom_objects, pod, name, container, config, action, done):
+    """Pod d'un Rollout : calcule la limite à reporter dans Git, sans patch.
+
+    Voir le point 8 de la docstring du module. Le statut est toujours
+    `skipped` (ou `failed` si la lecture échoue) : l'agent ne modifie rien.
+    """
+    action["rollout"] = name
+    if custom_objects is None:
+        return done("failed", "client Kubernetes non initialisé")
+    try:
+        rollout = await custom_objects.get_namespaced_custom_object(
+            namespace=pod.metadata.namespace,
+            name=name,
+            _request_timeout=API_TIMEOUT_S,
+            **ROLLOUT_API,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return done("failed", f"lecture du Rollout impossible : {_api_error(exc)}")
+
+    spec = rollout.get("spec") or {}
+    selector = (spec.get("selector") or {}).get("matchLabels") or {}
+    pod_labels = pod.metadata.labels or {}
+    if not selector or any(pod_labels.get(k) != v for k, v in selector.items()):
+        return done("skipped", f"le Rollout {name} ne sélectionne pas ce pod")
+
+    containers = ((spec.get("template") or {}).get("spec") or {}).get("containers") or []
+    spec_c = next((c for c in containers if c.get("name") == container), None)
+    if spec_c is None:
+        return done("skipped", f"conteneur {container} absent du Rollout {name}")
+    current = ((spec_c.get("resources") or {}).get("limits") or {}).get("memory")
+    if not current:
+        return done("skipped", f"le conteneur {container} n'a pas de limite de mémoire")
+    action["from"] = current
+
+    new_limit = compute_new_limit(current, config.memory_factor, config.memory_max)
+    if new_limit is None:
+        return done("skipped", f"plafond atteint ({current} >= {config.memory_max})")
+    action["to"] = new_limit
+
+    gitops_app = _argocd_app((rollout.get("metadata") or {}).get("annotations"))
+    owner = (
+        f"Rollout géré par Argo CD (application {gitops_app})"
+        if gitops_app
+        else f"Rollout {name}"
+    )
+    return done(
+        "skipped",
+        f"{owner} : l'agent ne patche jamais un Rollout (un patch lancerait un "
+        f"canary). Reporter la limite {container}: {current} -> {new_limit} dans Git",
+    )
 
 
 def format_remediation_for_prompt(action: Optional[Dict[str, Any]]) -> str:
