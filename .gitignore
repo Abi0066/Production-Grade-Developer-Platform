@@ -16,3 +16,6 @@ __pycache__/
 Thumbs.db
 .idea/
 *.swp
+
+# Claude Code (réglages locaux, propres à la machine)
+.claude/settings.local.json
