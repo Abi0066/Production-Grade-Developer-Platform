@@ -1,0 +1,64 @@
+# Phase 0 — Préparer : preuve
+# Généré le 2026-12-07T07:22Z sur la branche phase-0-prepare
+
+$ sed -n "/^| Décision/,/^$/p" PLAN.md
+| Décision | Recommandation | Pourquoi | Ton choix |
+| --- | --- | --- | --- |
+| Argo CD ou Flux | Argo CD | Il va de pair avec Argo Rollouts, et son interface se montre bien en entretien | OK |
+| orders-api à part ou dans la plateforme | À part | Séparer code et état désiré est la pratique GitOps standard | OK |
+| Garder l'historique des commits | Oui | Il montre ta progression, et la réécriture en sous-dossiers évite les conflits | OK |
+| Une ou deux applications de démo | Une seule, orders-api enrichie | Une démo plus simple à raconter, et moins de mémoire | OK |
+| Langue du README | Anglais, avec une version française | Comme k8s-aiops-agent ; la plateforme vise un public international | OK |
+| Où tourne le modèle d'IA | Ollama hors du cluster, ou un modèle 7B | Le 14B réclame environ 12 Go de RAM libre à lui seul | OK |
+| EKS réel | Seulement le `plan` pour l'instant | Un `apply` coûte de l'argent ; on décidera après la phase 7 | OK |
+
+$ git branch --show-current
+phase-0-prepare
+
+# Commits de la branche avant le commit de cette preuve :
+$ git log --oneline main..4d61d22
+4d61d22 chore: add MIT license
+89c0517 chore: ignore Claude Code local settings
+72164ef docs: add merge plan with recorded decisions and project rules
+
+# Licence lue sur la branche par défaut de chaque dépôt (null = aucune) :
+$ for r in Production-Grade-Developer-Platform k8s-aiops-agent orders-gitops orders-api; do printf "%-36s " "$r"; curl -fsS "https://api.github.com/repos/Abi0066/$r" | jq -r ".license.spdx_id"; done
+Production-Grade-Developer-Platform  null
+k8s-aiops-agent                      MIT
+orders-gitops                        null
+orders-api                           null
+
+# Titulaire repris pour les nouvelles licences :
+$ curl -fsS https://raw.githubusercontent.com/Abi0066/k8s-aiops-agent/main/LICENSE | grep Copyright
+Copyright (c) 2026 H.G. (Abi0066)
+
+# État : LICENSE ajoutée par cette PR (plateforme) et par une branche add-mit-license
+# commitée localement dans orders-gitops et orders-api, PR à ouvrir. Valeurs à relire après fusion.
+
+## Machine de départ (mesure de référence, PLAN.md « Risques et pièges connus »)
+$ free -h
+               total        used        free      shared  buff/cache   available
+Mem:            30Gi       9.0Gi        14Gi       886Mi       9.1Gi        21Gi
+Swap:          8.0Gi          0B       8.0Gi
+
+$ sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches
+fs.inotify.max_user_instances = 128
+fs.inotify.max_user_watches = 275742
+
+$ nproc
+6
+
+## Outils
+$ git filter-repo --version
+473e7df3dd02
+$ git --version
+git version 2.56.1
+$ rpm -q podman
+podman-6.2.1-1.fc45.x86_64
+$ kind --version
+kind version 0.33.0
+$ kubectl version --client
+Client Version: v1.37.1
+Kustomize Version: v5.8.1
+$ helm version --short
+v3.19.2+g8766e71
