@@ -1,0 +1,119 @@
+# Publication des images de l'agent et de l'application de démonstration.
+#
+# Repris de k8s-aiops-agent (phase 1), sans le job `bump` :
+#
+#   build : construit chaque image, la scanne avec Trivy (gate bloquant),
+#           puis seulement la publie dans GHCR sous un tag IMMUABLE
+#           `sha-<7 caractères du commit>`. Ce que le cluster tire correspond
+#           exactement à un commit.
+#
+# Pourquoi plus de bump automatique ?
+#   L'ancien job poussait directement sur main avec une deploy key exemptée
+#   des checks. Le ruleset `main` de ce dépôt exige une pull request pour
+#   tout changement, sans exception : le tag déployé change donc par un
+#   commit de release dans une PR (gitops/aiops/aiops-agent.yaml,
+#   gitops/apps/demo-app/demo-app.yaml), relu comme le reste. Argo CD
+#   applique ce commit une fois fusionné.
+#
+# Prérequis [À VÉRIFIER au premier passage sur main] : les paquets GHCR
+# k8s-aiops-agent et k8s-aiops-demo-app ont été créés par le dépôt
+# k8s-aiops-agent. Pour que le GITHUB_TOKEN de ce dépôt y écrive, chaque
+# paquet doit lui donner le rôle Write (Package settings > Manage Actions
+# access). Sans cela, `docker push` répond 403.
+
+name: images-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "agent/**"
+      - ".github/workflows/images-release.yml"
+  # Permet de publier une image sans changer de code (démonstration, dépannage).
+  workflow_dispatch:
+
+# Lecture seule par défaut ; seul le job build écrit, dans GHCR.
+permissions:
+  contents: read
+
+# Une publication à la fois, jamais annulée en cours : une image déjà
+# publiée doit rester associée à son commit.
+concurrency:
+  group: images-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - context: app
+            image: ghcr.io/abi0066/k8s-aiops-demo-app
+          - context: agent
+            image: ghcr.io/abi0066/k8s-aiops-agent
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag immuable
+        run: echo "TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Construire SANS publier : l'image est chargée dans le démon Docker du
+      # runner pour être scannée. Seule une image validée par Trivy part sur
+      # GHCR, et c'est exactement celle-là qui est poussée. Le scan
+      # d'infra-ci ne suffit pas : il tourne en parallèle, sur une autre
+      # construction, et ce workflow ne l'attend pas.
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          push: false
+          load: true
+          # Un tag par commit, jamais `latest`.
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # Pas d'attestation de provenance en manifeste séparé
+          # (`unknown/unknown`), mal gérée par certains runtimes locaux.
+          provenance: false
+          # Cache par contexte : sans `scope`, les deux images se
+          # remplaceraient dans le cache GitHub Actions.
+          cache-from: type=gha,scope=${{ matrix.context }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.context }}
+
+      # Même gate que infra-ci (mêmes versions, mêmes seuils) : une CVE
+      # HIGH/CRITICAL corrigeable bloque la publication.
+      - name: Scan de vulnérabilités (Trivy) avant publication
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.TAG }}
+          version: v0.76.2
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Publication sur GHCR (image scannée)
+        run: docker push "${IMAGE}:${TAG}"
+
+      - name: Résumé
+        run: |
+          {
+            echo "Publié : \`${IMAGE}:${TAG}\`"
+            echo
+            echo "Pour le déployer : PR qui change ce tag dans gitops/."
+          } >> "$GITHUB_STEP_SUMMARY"
