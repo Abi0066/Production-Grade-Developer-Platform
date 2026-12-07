@@ -128,7 +128,7 @@ Sept choix bloquent la phase 0. Écris ton choix dans la dernière colonne (« O
 | Garder l'historique des commits | Oui | Il montre ta progression, et la réécriture en sous-dossiers évite les conflits | OK |
 | Une ou deux applications de démo | Une seule, orders-api enrichie | Une démo plus simple à raconter, et moins de mémoire | OK |
 | Langue du README | Anglais, avec une version française | Comme k8s-aiops-agent ; la plateforme vise un public international | OK |
-| Où tourne le modèle d'IA | Ollama hors du cluster, ou un modèle 7B | Le 14B réclame environ 12 Go de RAM libre à lui seul | OK |
+| Où tourne le modèle d'IA | Ollama hors du cluster, ou un modèle 7B | Le 14B réclame environ 12 Go de RAM libre à lui seul | OK, précisé en phase 2 : Ollama dans le cluster avec `qwen2.5-coder:7b` (un pod kind ne joint pas un Ollama qui écoute sur le 127.0.0.1 de l'hôte) |
 | EKS réel | Seulement le `plan` pour l'instant | Un `apply` coûte de l'argent ; on décidera après la phase 7 | OK |
 
 ## Risques et pièges connus
