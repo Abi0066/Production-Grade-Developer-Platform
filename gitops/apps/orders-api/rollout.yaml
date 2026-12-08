@@ -44,7 +44,7 @@ spec:
               containerPort: 3000
           env:
             - name: APP_VERSION
-              value: "v1"
+              value: "v2"
             - name: FAIL_RATE
               value: "0"
             - name: APP_ENV
