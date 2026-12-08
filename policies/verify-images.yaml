@@ -18,6 +18,17 @@
 #
 # Les autres images (Prometheus, Ollama, busybox...) ne sont pas concernées :
 # matchImageReferences ne garde que ghcr.io/abi0066/*.
+#
+# Portée :
+#   - pods, y compris les conteneurs éphémères (kubectl debug passe par la
+#     sous-ressource pods/ephemeralcontainers) ;
+#   - Deployment, ReplicaSet, StatefulSet, DaemonSet, Job, CronJob : Kyverno
+#     génère les mêmes règles pour ces contrôleurs (autogen). mutateDigest
+#     réécrit donc aussi leur template ; c'est pourquoi le manifest de l'agent
+#     porte déjà tag@digest dans Git ;
+#   - les namespaces kube-system et kyverno sont exclus d'office par les
+#     webhooks de Kyverno (namespaceSelector), ce qui évite qu'une panne de
+#     Kyverno bloque le plan de contrôle ou Kyverno lui-même.
 apiVersion: policies.kyverno.io/v1beta1
 kind: ImageValidatingPolicy
 metadata:
@@ -38,7 +49,7 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["pods"]
+        resources: ["pods", "pods/ephemeralcontainers"]
   matchImageReferences:
     - glob: ghcr.io/abi0066/*
   validationConfigurations:
@@ -60,6 +71,7 @@ spec:
     - expression: >-
         images.containers.map(image, verifyImageSignatures(image, [attestors.projectWorkflows])).all(e, e > 0)
         && images.initContainers.map(image, verifyImageSignatures(image, [attestors.projectWorkflows])).all(e, e > 0)
+        && images.ephemeralContainers.map(image, verifyImageSignatures(image, [attestors.projectWorkflows])).all(e, e > 0)
       message: >-
         image ghcr.io/abi0066/* sans signature cosign des workflows du projet
         (orders-api ci.yml ou images-release.yml, sur main)
