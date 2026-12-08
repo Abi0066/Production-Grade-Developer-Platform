@@ -25,7 +25,7 @@ Quatre des six domaines du README sont déjà couverts par les trois dépôts. L
 | Domaine du README | Ce qui existe déjà | Où | Ce qui manque |
 | --- | --- | --- | --- |
 | GitOps | Argo CD en sync automatique, et aussi Flux | orders-gitops, k8s-aiops-agent | Choisir un seul outil |
-| Progressive delivery | Canary Argo Rollouts, poids réels via ingress-nginx, analyse Prometheus, retour arrière automatique | orders-gitops | Remplacer ingress-nginx, qui n'a plus de correctifs de sécurité depuis mars 2026 |
+| Progressive delivery | Canary Argo Rollouts, poids réels via ingress-nginx (remplacé par Gateway API en phase 3), analyse Prometheus, retour arrière automatique | orders-gitops | Remplacer ingress-nginx, qui n'a plus de correctifs de sécurité depuis mars 2026 |
 | Kubernetes | Cluster kind à un nœud, Podman sans root | les deux | Plusieurs nœuds, pour tester un drain et les PodDisruptionBudget |
 | Infrastructure as code | Module VPC Terraform, jamais appliqué | k8s-aiops-agent | Un `terraform plan` vérifié en CI, et un EKS optionnel |
 | DevSecOps | Trivy bloquant, signature cosign sans clé, SBOM et provenance, pods durcis | orders-api, k8s-aiops-agent | Refuser les images non signées à l'admission ; signer l'image de l'agent ; gérer les secrets ; NetworkPolicy réellement appliquées |
@@ -141,7 +141,7 @@ Le risque principal est la mémoire de la machine : la plateforme complète addi
 | Limites inotify | Avec trois nœuds, containerd et le repo-server d'Argo CD épuisent les instances, comme les deux README le signalent déjà | Relever `fs.inotify.max_user_instances` et `max_user_watches` dans le script d'amorçage |
 | Cilium sur kind avec Podman sans root | L'installation résiste ou le réseau des pods casse | Tester Cilium seul d'abord ; Calico en repli |
 | Kyverno trop strict | Il bloque Ollama, Grafana ou ses propres pods | Viser seulement `ghcr.io/abi0066/*`, et passer en mode « Audit » avant « Enforce » |
-| Plugin Gateway API d'Argo Rollouts | Une version moins mûre que l'intégration ingress-nginx | Garder ingress-nginx temporairement, risque documenté dans le README |
+| Plugin Gateway API d'Argo Rollouts | Une version moins mûre que l'intégration ingress-nginx | Levé en phase 3 : plugin v0.18.0 vérifié par SHA-256, promotion et retour arrière rejoués (`docs/evidence/03-gateway-api.txt`) ; ingress-nginx retiré |
 | Logique Flux dans l'agent | Les tests de `test_remediation.py` cassent à la phase 2 | Réécrire ces tests en même temps que la règle |
 | Fusion des historiques | Conflits sur les fichiers présents à la racine des deux dépôts | Réécrire chaque dépôt dans son sous-dossier avant la fusion |
 | Limite de 2048 tâches par nœud kind (podman, `pids_limit`) | nginx ne peut plus créer de threads (probablement au reload, pic non mesuré) : des workers meurent sans relance et une partie des connexions à l'ingress reste sans réponse (vu en phase 2b) | Phase 2b : `worker-processes: "2"` dans le ConfigMap d'ingress-nginx ; phase 3 : `concurrency: 2` dans l'EnvoyProxy de la passerelle ; si d'autres pods butent sur la limite, relever `pids_limit` dans `~/.config/containers/containers.conf` [À VÉRIFIER], puis recréer le cluster |

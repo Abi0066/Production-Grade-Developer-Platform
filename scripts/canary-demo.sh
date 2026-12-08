@@ -84,7 +84,7 @@ if wait_phase Degraded 480; then
 else
   echo "ERROR: the rollout was not aborted" >&2
 fi
-# Let nginx reload its upstream weights and the canary pods terminate, otherwise
+# Let Envoy apply the HTTPRoute weights (Gateway API plugin) and the canary pods terminate, otherwise
 # the traffic sample still catches the last seconds of the 20% canary.
 sleep 25
 { $KRO get rollout orders-api -n "$NS"
