@@ -1,0 +1,193 @@
+# Phase 3 — canary par Gateway API (Envoy Gateway + plugin Argo Rollouts)
+# Capturé le 2026-12-08 07:04 UTC sur Fedora, Podman sans root, kind.
+
+## 1. Amorçage depuis zéro : make down && make up GITOPS_REVISION=phase-3-gateway-api
+$ grep -E '^NAME *SYNC' -A9 /tmp/claude-1000/s/065660283857/scratchpad/make-up-3.log | tail -10
+NAME            SYNC STATUS   HEALTH STATUS
+aiops           Synced        Healthy
+argo-rollouts   Synced        Healthy
+envoy-gateway   Synced        Healthy
+gateway         Synced        Healthy
+observability   Synced        Healthy
+orders-api      Synced        Healthy
+root            Synced        Healthy
+
+[up] ============================================================
+
+$ kubectl --context kind-platform -n argocd get applications.argoproj.io
+NAME            SYNC STATUS   HEALTH STATUS
+aiops           Synced        Healthy
+argo-rollouts   Synced        Healthy
+envoy-gateway   Synced        Healthy
+gateway         Synced        Healthy
+observability   Synced        Healthy
+orders-api      Synced        Healthy
+root            Synced        Healthy
+
+## 2. Passerelle
+$ kubectl --context kind-platform get gatewayclass envoy -o jsonpath='{.spec.controllerName} Accepted={.status.conditions[?(@.type=="Accepted")].status}{"\n"}'
+gateway.envoyproxy.io/gatewayclass-controller Accepted=True
+
+$ kubectl --context kind-platform -n envoy-gateway-system get gateway platform -o jsonpath='Programmed={.status.conditions[?(@.type=="Programmed")].status} listeners={.status.listeners[*].name}{"\n"}'
+Programmed=True listeners=http
+
+$ kubectl --context kind-platform -n envoy-gateway-system get svc envoy-platform -o jsonpath='{.spec.type} {range .spec.ports[*]}{.port}->{.nodePort} {end}{"\n"}'
+NodePort 80->30080 
+
+$ kubectl --context kind-platform -n orders get httproute orders-api -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {end}{"\n"}'
+Accepted=True ResolvedRefs=True 
+
+$ kubectl --context kind-platform -n ingress-nginx get pods 2>&1 | head -1
+No resources found in ingress-nginx namespace.
+
+## 3. Plugin chargé par le contrôleur Argo Rollouts (empreinte vérifiée)
+$ kubectl --context kind-platform -n argo-rollouts get cm argo-rollouts-config -o jsonpath='{.data.trafficRouterPlugins}'
+- name: argoproj-labs/gatewayAPI
+  location: https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases/download/v0.18.0/gatewayapi-plugin-linux-amd64
+  sha256: b18ffefd53416f3c630d655e938fdf5b5b38bbf724326e20a124556bb134720d
+$ kubectl --context kind-platform -n argo-rollouts logs deploy/argo-rollouts | grep -iE 'plugin' | grep -iE 'download|sha|load|gatewayAPI' | head -5
+time="2026-12-08T07:01:21Z" level=info msg="Downloading plugin argoproj-labs/gatewayAPI from: https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases/download/v0.18.0/gatewayapi-plugin-linux-amd64"
+2026-12-08T07:01:22.930Z [DEBUG] plugin: starting plugin: path=/home/argo-rollouts/plugin-bin/argoproj-labs/gatewayAPI args=["/home/argo-rollouts/plugin-bin/argoproj-labs/gatewayAPI"]
+2026-12-08T07:01:22.930Z [DEBUG] plugin: plugin started: path=/home/argo-rollouts/plugin-bin/argoproj-labs/gatewayAPI pid=26
+2026-12-08T07:01:22.930Z [DEBUG] plugin: waiting for RPC address: plugin=/home/argo-rollouts/plugin-bin/argoproj-labs/gatewayAPI
+2026-12-08T07:01:22.942Z [DEBUG] plugin.gatewayAPI: plugin address: network=unix address=/tmp/plugin841353682 timestamp=2026-12-08T07:01:22.941Z
+
+## 4. Ligne de base : release v1 (Git)
+$ ./scripts/bump-and-push.sh v1 0
+pushed: v1 (fail_rate=0%)
+waiting for ArgoCD to sync...
+synced to 35d2c53 (sync=OutOfSync)
+rollout phase: Progressing
+
+heure     phase        étape  poids HTTPRoute
+07:04:23  Progressing  0      orders-api-stable=100 orders-api-canary=0 
+07:04:27  Paused       1      orders-api-stable=80 orders-api-canary=20 
+  échantillon de 100 requêtes à 20 % (X-App-Version) :
+       21 200 v1
+       79 200 v2
+07:05:56  Progressing  2      orders-api-stable=80 orders-api-canary=20 
+07:06:03  Paused       3      orders-api-stable=50 orders-api-canary=50 
+07:07:34  Progressing  4      orders-api-stable=50 orders-api-canary=50 
+07:07:37  Healthy      5      orders-api-stable=100 orders-api-canary=0 
+
+$ git log --oneline -1
+35d2c53 release: orders-api v1 (fail_rate=0%)
+
+## 5. Promotion de v2 (Git) : 20 % -> 50 % -> 100 %, analyse Prometheus
+$ ./scripts/bump-and-push.sh v2 0
+pushed: v2 (fail_rate=0%)
+waiting for ArgoCD to sync...
+synced to c233dba (sync=OutOfSync)
+rollout phase: Paused
+
+heure     phase        étape  poids HTTPRoute
+07:07:44  Paused       1      orders-api-stable=80 orders-api-canary=20 
+  échantillon de 100 requêtes à 20 % (X-App-Version) :
+       80 200 v1
+       20 200 v2
+07:09:11  Paused       2      orders-api-stable=80 orders-api-canary=20 
+07:09:14  Progressing  2      orders-api-stable=80 orders-api-canary=20 
+07:09:17  Paused       3      orders-api-stable=50 orders-api-canary=50 
+07:10:47  Progressing  4      orders-api-stable=50 orders-api-canary=50 
+07:10:51  Healthy      5      orders-api-stable=100 orders-api-canary=0 
+
+$ kubectl -n orders get analysisrun.argoproj.io/orders-api-54958b964d-3 (phase et mesures)
+phase=Successful
+  success-rate: Successful, mesures=[1] [1] [1] [1] [1] [1] [1] [1], échecs=0
+  canary-request-volume: Successful, mesures=[6.5712963492063485] [5.609627896825396] [4.224580476190476] [4.291736666666667] [5.5825700793650785] [6.4627037433862435] [7.386904523809523], échecs=0
+
+Trafic après promotion :
+     40 200 v2
+
+## 6. v3 avec FAIL_RATE=100 (Git) : analyse en échec, retour arrière automatique
+$ ./scripts/bump-and-push.sh v3 100
+pushed: v3 (fail_rate=100%)
+waiting for ArgoCD to sync...
+synced to 6976110 (sync=OutOfSync)
+rollout phase: Progressing
+
+heure     phase        étape  poids HTTPRoute
+07:10:58  Progressing  0      orders-api-stable=100 orders-api-canary=0 
+07:11:02  Paused       1      orders-api-stable=80 orders-api-canary=20 
+  échantillon de 100 requêtes à 20 % (X-App-Version) :
+       81 200 v2
+       19 500 v3
+07:12:26  Degraded     0      orders-api-stable=100 orders-api-canary=0 
+
+$ kubectl -n orders get analysisrun.argoproj.io/orders-api-5c55f6f5c8-4 (phase et mesures)
+phase=Failed
+  success-rate: Failed, mesures=[0] [0] [0], échecs=3
+  canary-request-volume: Successful, mesures=[1.9850999999999999] [2.583752], échecs=0
+
+$ kubectl --context kind-platform -n orders get rollout orders-api -o jsonpath='{.status.message}{"\n"}'
+RolloutAborted: Rollout aborted update to revision 4: Background analysis phase error/failed: Metric "success-rate" assessed Failed due to failed (3) > failureLimit (2)
+
+$ kubectl --context kind-platform -n argocd get application orders-api -o jsonpath='sync={.status.sync.status} health={.status.health.status}{"\n"}'
+sync=OutOfSync health=Degraded
+
+Trafic après l'abandon (attendu : 200 et v2 uniquement) :
+     40 200 v2
+
+## 7. Retour arrière dans Git : v2 de nouveau
+$ ./scripts/bump-and-push.sh v2 0
+pushed: v2 (fail_rate=0%)
+waiting for ArgoCD to sync...
+synced to 8db2b14 (sync=OutOfSync)
+rollout phase: Healthy
+
+heure     phase        étape  poids HTTPRoute
+07:14:33  Healthy      5      orders-api-stable=100 orders-api-canary=0 
+
+$ kubectl --context kind-platform -n argocd get application orders-api -o jsonpath='sync={.status.sync.status} health={.status.health.status}{"\n"}'
+sync=OutOfSync health=Healthy
+
+Trafic final :
+     40 200 v2
+
+## 8. Commits de release poussés pendant la démo
+$ git log --oneline -4
+8db2b14 release: orders-api v2 (fail_rate=0%)
+6976110 release: orders-api v3 (fail_rate=100%)
+c233dba release: orders-api v2 (fail_rate=0%)
+35d2c53 release: orders-api v1 (fail_rate=0%)
+
+## 9. Mémoire et tâches
+$ free -h
+               total        used        free      shared  buff/cache   available
+Mem:            30Gi        10Gi       588Mi       232Mi        20Gi        20Gi
+Swap:          8.0Gi       170Mi       7.8Gi
+
+$ for n in platform-control-plane platform-worker platform-worker2; do podman exec $n sh -c 'echo $(hostname) pids=$(cat /sys/fs/cgroup/pids.current)/$(cat /sys/fs/cgroup/pids.max)'; done
+platform-control-plane pids=249/2048
+platform-worker pids=353/2048
+platform-worker2 pids=303/2048
+
+$ podman stats --no-stream --format '{{.Name}} {{.MemUsage}}' platform-control-plane platform-worker platform-worker2
+platform-control-plane 1.645GB / 33.2GB
+platform-worker 1.062GB / 33.2GB
+platform-worker2 1.188GB / 33.2GB
+
+
+## 10. Après le correctif de la HTTPRoute (088a5de) : Argo CD reste Synced après un canary
+$ ./scripts/bump-and-push.sh v3 100
+pushed: v3 (fail_rate=100%)
+waiting for ArgoCD to sync...
+synced to 94387b2 (sync=Synced)
+rollout phase: Progressing
+
+Pendant l'abandon, métriques du contrôleur Argo Rollouts :
+rollout_info{name="orders-api",namespace="orders",phase="Abort",strategy="canary",traffic_router=""} 1
+rollout_phase{name="orders-api",namespace="orders",phase="Abort",strategy="canary"} 1
+
+$ kubectl -n argocd get application orders-api (pendant l'abandon)
+sync=Synced health=Degraded
+
+$ ./scripts/bump-and-push.sh v2 0
+pushed: v2 (fail_rate=0%)
+waiting for ArgoCD to sync...
+synced to 9079d18 (sync=Synced)
+rollout phase: Healthy
+
+$ kubectl -n argocd get application orders-api (après le retour à v2)
+sync=Synced revision=9079d181859c2ac738ce497bd74d557e5c1fec85 health=Healthy
+orders-api-stable=100 orders-api-canary=0 
