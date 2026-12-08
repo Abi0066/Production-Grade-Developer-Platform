@@ -173,9 +173,10 @@ check "trivy config" run --entrypoint trivy "$TRIVY_IMAGE" config \
     --ignorefile /src/.trivyignore.yaml .
 
 # Scan de secrets (phase 5) : clés privées, jetons GitHub ou AWS, mots de
-# passe... dans tous les fichiers suivis. Aucune exception : un secret trouvé
-# fait échouer la CI. Les secrets du cluster ne sont pas dans Git (Secrets
-# créés à l'amorçage, puis Sealed Secrets).
+# passe... dans l'arbre de travail (en CI : le checkout, donc les fichiers
+# suivis ; l'historique Git n'est pas scanné). Aucun fichier d'exceptions : un
+# secret trouvé fait échouer la CI. Les secrets du cluster ne sont pas dans Git
+# (Secrets créés à l'amorçage, puis Sealed Secrets).
 check "trivy fs (secrets)" run --entrypoint trivy "$TRIVY_IMAGE" fs \
     --scanners secret --exit-code 1 -q .
 

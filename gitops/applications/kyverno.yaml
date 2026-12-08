@@ -5,7 +5,7 @@ metadata:
   namespace: argocd
   annotations:
     # Avec les autres briques de plateforme, avant tout pod d'une image
-    # ghcr.io/abi0066/* (aiops à 0, orders-api à 1).
+    # ghcr.io/abi0066/* (orders-api à 0, aiops à 1).
     argocd.argoproj.io/sync-wave: "-2"
   # Supprimer l'application supprime aussi ses ressources.
   finalizers:
