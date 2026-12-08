@@ -1,5 +1,11 @@
 # Phase 4 — le canary retiré est expliqué par l'agent
-# Capturé le 2026-12-08 07:41 UTC sur Fedora, Podman sans root, kind.
+# Capturé le 2026-12-08 de 07:41 à 07:45 UTC sur Fedora, Podman sans root, kind.
+#
+# Lecture : les lignes « HH:MM:SS  <condition> » sont écrites par le script de
+# capture au moment où la condition devient vraie (boucle d'attente sur la
+# commande kubectl ou curl indiquée à côté). Les commandes, elles, sont
+# précédées de « $ » avec leur sortie brute. Les hashes de commit cités restent
+# sur main : la PR est fusionnée par un merge commit (ruleset), jamais écrasée.
 
 ## 1. Plateforme et image de l'agent
 $ kubectl --context kind-platform -n argocd get applications.argoproj.io
@@ -14,6 +20,11 @@ root            Synced        Healthy
 
 $ kubectl --context kind-platform -n aiops get deploy aiops-agent -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 ghcr.io/abi0066/k8s-aiops-agent:sha-5bd95a4
+
+$ kubectl --context kind-platform -n aiops get pods -l app=aiops-agent -o jsonpath='{range .items[*]}{.metadata.name} ready={.status.containerStatuses[0].ready} imageID={.status.containerStatuses[0].imageID}{"\n"}{end}'
+aiops-agent-bbb6c54b5-kvt7s ready=true imageID=ghcr.io/abi0066/k8s-aiops-agent@sha256:0b6b84eee9db4951812c5477524afcc74931e90287ac2dcca899f4510b752046
+Digest du tag sha-5bd95a4 sur GHCR (en-tête docker-content-digest du manifest) :
+sha256:0b6b84eee9db4951812c5477524afcc74931e90287ac2dcca899f4510b752046
 
 $ curl -s -m 5 'http://localhost:30093/api/v1/targets?state=active' | jq -r '.data.activeTargets[] | select(.labels.job=="argo-rollouts") | "\(.labels.job) \(.scrapeUrl) health=\(.health)"'
 argo-rollouts http://argo-rollouts-metrics.argo-rollouts.svc.cluster.local:8090/metrics health=up
@@ -38,6 +49,14 @@ synced to 4f43420 (sync=Synced)
 rollout phase: Progressing
 commit de la release : 4f4342037a38405f82578e11406b5b7940c57af6
 
+$ git show -U1 4f43420 -- gitops/apps/orders-api/rollout.yaml | grep -E -B1 '^[-+] ' | grep -v '^--$'
+             - name: APP_VERSION
+-              value: "v2"
++              value: "v3"
+             - name: FAIL_RATE
+-              value: "0"
++              value: "100"
+
 07:43:01  Rollout abandonné (phase Degraded)
 $ kubectl --context kind-platform -n orders get rollout orders-api -o jsonpath='{.status.message}{"\n"}'
 RolloutAborted: Rollout aborted update to revision 12: Background analysis phase error/failed: Metric "success-rate" assessed Failed due to failed (3) > failureLimit (2)
@@ -47,8 +66,8 @@ $ curl -s -m 5 'http://localhost:30093/api/v1/query' --data-urlencode 'query=rol
 
 (Vide : la requête est partie à 07:43:01, avant le scrape suivant du contrôleur.
 Relevé après coup dans l'historique de Prometheus :)
-$ curl -s 'http://localhost:30093/api/v1/query_range' --data-urlencode 'query=rollout_info{namespace="orders",phase="Abort"} == 1' (07:42:30 -> 07:45:00, pas de 15 s)
-rollout_info{name=orders-api,phase=Abort} : 07:43:15 -> 07:44:15 (5 points à 1)
+$ curl -s 'http://localhost:30093/api/v1/query_range' --data-urlencode 'query=rollout_info{namespace="orders",phase="Abort"} == 1' --data-urlencode 'start=2026-12-08T07:42:30Z' --data-urlencode 'end=2026-12-08T07:45:00Z' --data-urlencode 'step=15s' | jq -c '.data.result[] | {metric: {name: .metric.name, phase: .metric.phase}, values: [.values[] | [(.[0] | todate), .[1]]]}'
+{"metric":{"name":"orders-api","phase":"Abort"},"values":[["2026-12-08T07:43:15Z","1"],["2026-12-08T07:43:30Z","1"],["2026-12-08T07:43:45Z","1"],["2026-12-08T07:44:00Z","1"],["2026-12-08T07:44:15Z","1"]]}
 
 07:43:56  alerte OrdersApiRolloutAborted en état firing
 $ curl -s -m 5 'http://localhost:30093/api/v1/alerts' | jq -r '.data.alerts[] | select(.labels.alertname=="OrdersApiRolloutAborted") | "[\(.state)] \(.labels.alertname) rollout=\(.labels.rollout) namespace=\(.labels.namespace)"'
@@ -94,7 +113,9 @@ $ ./scripts/last-analysis.sh 15m
   "duration_s": 13.21
 }
 
-Contrôles sur la ligne ANALYSIS_RESULT (commit de la release : 4f43420) :
+Contrôles sur la ligne ANALYSIS_RESULT (commit de la release : 4f43420), par
+  kubectl -n aiops logs deploy/aiops-agent | grep ANALYSIS_RESULT | tail -1 | jq
+  (chaque ligne compare un champ du JSON à la valeur attendue) :
   verdict                     : CanaryAnalysisFailed (confiance high)
   commit Argo CD = release    : true
   taux mesuré dans la cause   : true
