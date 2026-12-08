@@ -1,0 +1,15 @@
+# Lecture de pods/ephemeralcontainers pour le contrôleur de rapports de
+# Kyverno. verify-images.yaml couvre cette sous-ressource (kubectl debug) ;
+# sans ce droit, la politique affiche RBACPermissionsGranted=False. L'admission
+# n'en dépend pas : seuls les rapports (PolicyReport) en ont besoin.
+# Agrégé dans le ClusterRole kyverno:reports-controller par son label.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:reports-controller:ephemeralcontainers
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: ["pods/ephemeralcontainers"]
+    verbs: ["get", "list", "watch"]
