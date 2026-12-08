@@ -1,0 +1,18 @@
+# Kyverno v1.20.0, contrôleur d'admission : refuse les images non signées
+# (politique dans policies/, appliquée par l'Application kyverno-policies).
+#
+# Manifest officiel de la release, épinglé par empreinte. Audit statique du
+# 2026-12-08 (scratchpad, dépôt cloné au tag v1.20.0 dans un dossier
+# `untrusted`) : 22 CRD, 4 Deployments (admission, background, cleanup,
+# reports), aucun hook, aucun script ; images reg.kyverno.io/kyverno/*:v1.20.0
+# épinglées par tag ; ni Unicode invisible ni contenu obfusqué. Le chart Helm
+# n'est pas utilisé : l'application racine réécrit `spec.source.targetRevision`
+# de chaque Application, ce qui casserait la version d'un chart.
+#
+# scripts/check-upstream-manifests.sh recalcule l'empreinte ci-dessous en CI.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/kyverno/kyverno/releases/download/v1.20.0/install.yaml
+# SHA-256 du fichier au moment de l'audit :
+#   a93cbe980ce77142f6a5b2c0fdee72a2aaa7b1d0434116d2adbed1909dc9483e

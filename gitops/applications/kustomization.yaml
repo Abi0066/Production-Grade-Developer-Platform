@@ -8,6 +8,8 @@ kind: Kustomization
 resources:
   - argo-rollouts.yaml
   - envoy-gateway.yaml
+  - kyverno.yaml
+  - kyverno-policies.yaml
   - gateway.yaml
   - observability.yaml
   - aiops.yaml
