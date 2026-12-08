@@ -4,3 +4,4 @@ resources:
   - namespace.yaml
   - ollama.yaml
   - aiops-agent.yaml
+  - argocd-read-rbac.yaml
