@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno
+  namespace: argocd
+  annotations:
+    # Avec les autres briques de plateforme, avant tout pod d'une image
+    # ghcr.io/abi0066/* (orders-api à 0, aiops à 1).
+    argocd.argoproj.io/sync-wave: "-2"
+  # Supprimer l'application supprime aussi ses ressources.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Abi0066/Production-Grade-Developer-Platform
+    targetRevision: main
+    path: gitops/platform/kyverno
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      - CreateNamespace=true
+      # install.yaml fait ~6 Mo (CRD de Kyverno) : un apply classique
+      # dépasserait la taille de l'annotation last-applied.
+      - ServerSideApply=true

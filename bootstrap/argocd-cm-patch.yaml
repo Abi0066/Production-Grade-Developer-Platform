@@ -1,0 +1,39 @@
+# Règles de santé ajoutées à argocd-cm par bootstrap/up.sh.
+#
+# Sans elles, les sync waves de l'application racine ordonnent seulement la
+# création des applications filles : depuis Argo CD 1.8, une Application est
+# « saine » dès qu'elle existe. Constaté en phase 5 : le pod aiops-agent
+# (vague 0) a été créé avant que Kyverno (vague -2) n'enregistre ses webhooks,
+# donc sans vérification de signature.
+#
+# 1. argoproj.io_Application : la racine attend que chaque fille soit vraiment
+#    saine avant de passer à la vague suivante.
+# 2. policies.kyverno.io_ImageValidatingPolicy : saine seulement quand Kyverno
+#    a configuré le webhook d'admission (condition WebhookConfigured). Les
+#    applications des vagues 0 et 1 attendent donc que la vérification des
+#    signatures soit active.
+data:
+  resource.customizations.health.argoproj.io_Application: |
+    hs = {status = "Progressing", message = ""}
+    if obj.status ~= nil and obj.status.health ~= nil then
+      hs.status = obj.status.health.status
+      if obj.status.health.message ~= nil then
+        hs.message = obj.status.health.message
+      end
+    end
+    return hs
+  resource.customizations.health.policies.kyverno.io_ImageValidatingPolicy: |
+    hs = {status = "Progressing", message = "Kyverno n'a pas encore configuré le webhook d'admission"}
+    if obj.status ~= nil and obj.status.conditionStatus ~= nil and obj.status.conditionStatus.conditions ~= nil then
+      for _, c in ipairs(obj.status.conditionStatus.conditions) do
+        if c.type == "WebhookConfigured" then
+          if c.status == "True" then
+            hs.status = "Healthy"
+          end
+          if c.message ~= nil then
+            hs.message = c.message
+          end
+        end
+      end
+    end
+    return hs

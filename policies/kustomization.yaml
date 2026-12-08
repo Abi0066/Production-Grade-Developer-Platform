@@ -1,0 +1,6 @@
+# Politiques Kyverno, appliquées par l'Application kyverno-policies.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - reports-controller-rbac.yaml
+  - verify-images.yaml

@@ -13,6 +13,7 @@
 #   manifests tiers distants   -> empreinte SHA-256 (check-upstream-manifests.sh)
 #   modules Terraform          -> terraform fmt + validate
 #   Dockerfiles, IaC, manifests -> trivy config (durcissement)
+#   secrets en clair            -> trivy fs --scanners secret
 #   workflows GitHub Actions   -> actionlint
 #
 # Chaque outil tourne dans un conteneur, à une version épinglée : rien à
@@ -139,7 +140,7 @@ kubeconform_stdin() {
 validate_render() {
     run "$KUSTOMIZE_IMAGE" build "$1" | kubeconform_stdin
 }
-for dir in gitops/applications gitops/platform/* gitops/observability gitops/aiops gitops/apps/*; do
+for dir in gitops/applications gitops/platform/* gitops/observability gitops/aiops gitops/apps/* policies; do
     check "kustomize build + kubeconform ($dir)" validate_render "$dir"
 done
 # L'application racine n'est pas un dossier kustomize : up.sh l'applique
@@ -170,6 +171,14 @@ check "terraform" run --entrypoint sh "$TERRAFORM_IMAGE" -c '
 check "trivy config" run --entrypoint trivy "$TRIVY_IMAGE" config \
     --severity HIGH,CRITICAL --exit-code 1 -q \
     --ignorefile /src/.trivyignore.yaml .
+
+# Scan de secrets (phase 5) : clés privées, jetons GitHub ou AWS, mots de
+# passe... dans l'arbre de travail (en CI : le checkout, donc les fichiers
+# suivis ; l'historique Git n'est pas scanné). Aucun fichier d'exceptions : un
+# secret trouvé fait échouer la CI. Les secrets du cluster ne sont pas dans Git
+# (Secrets créés à l'amorçage, puis Sealed Secrets).
+check "trivy fs (secrets)" run --entrypoint trivy "$TRIVY_IMAGE" fs \
+    --scanners secret --exit-code 1 -q .
 
 # actionlint vérifie la syntaxe des workflows, les expressions ${{ }} et,
 # avec le shellcheck embarqué dans l'image, les scripts des étapes `run:`.

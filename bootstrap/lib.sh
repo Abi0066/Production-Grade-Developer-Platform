@@ -52,9 +52,13 @@ image_in() {
     awk '$1 == "image:" { print $2; exit }' "$REPO_ROOT/$1"
 }
 
-# Notre image, publiée sur GHCR (ou construite localement par make build).
+# Notre image, publiée et signée sur GHCR (make build la construit pour des
+# essais hors du cluster).
 # orders-api vient de son propre dépôt : c'est une image tierce ici.
-AGENT_IMAGE="$(image_in gitops/aiops/aiops-agent.yaml)"
+# Le manifest épingle le digest signé (tag@sha256:...) ; construire et charger
+# une image se fait par le tag seul.
+AGENT_IMAGE_REF="$(image_in gitops/aiops/aiops-agent.yaml)"
+AGENT_IMAGE="${AGENT_IMAGE_REF%@*}"
 
 # Images publiques du cluster : toutes celles des manifests, sauf la nôtre.
 #
@@ -63,7 +67,7 @@ AGENT_IMAGE="$(image_in gitops/aiops/aiops-agent.yaml)"
 # `make build`.
 third_party_images() {
     find "$REPO_ROOT/gitops" -name '*.yaml' -exec \
-        awk -v ours="$AGENT_IMAGE" '
+        awk -v ours="$AGENT_IMAGE $AGENT_IMAGE_REF" '
             BEGIN { n = split(ours, a, " "); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
             $1 == "image:" && $2 !~ /^localhost\// && !($2 in keep) { print $2 }
         ' {} + | sort -u
@@ -120,10 +124,8 @@ load_image() (
 prepare_cluster() {
     local image
 
-    # Les images du projet peuvent venir du registre (étape 6) : leur absence
-    # en local n'est plus bloquante, le kubelet les tire. On les charge
-    # seulement si `make build` les a construites, pour le développement hors
-    # ligne.
+    # Les images du projet viennent du registre : le kubelet tire l'image
+    # signée par son digest (phase 5), une copie locale ne servirait pas.
     if cluster_exists; then
         log "Le cluster '$CLUSTER_NAME' existe déjà."
     else
@@ -138,12 +140,6 @@ prepare_cluster() {
     # Les images publiques que l'hôte n'a pas encore (make build ne les a pas
     # tirées) seront tirées par le kubelet.
     log "Chargement des images dans le nœud..."
-    if "$RUNTIME" image inspect "$AGENT_IMAGE" >/dev/null 2>&1; then
-        load_image "$AGENT_IMAGE"
-    else
-        warn "Image absente en local : $AGENT_IMAGE"
-        warn "Le nœud la tirera depuis le registre (make build pour le hors-ligne)."
-    fi
     while read -r image; do
         if "$RUNTIME" image inspect "$image" >/dev/null 2>&1; then
             load_image "$image"

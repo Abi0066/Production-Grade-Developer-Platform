@@ -1,0 +1,77 @@
+# Aucune image du projet (ghcr.io/abi0066/*) ne démarre sans une signature
+# cosign produite par l'un des deux workflows du projet, sur main :
+#
+#   - orders-api/.github/workflows/ci.yml                         (orders-api)
+#   - Production-Grade-Developer-Platform/.github/workflows/images-release.yml
+#                                                               (agent IA)
+#
+# Signature sans clé : le certificat Fulcio porte l'identité du workflow
+# (issuer GitHub Actions + subject), et la signature est inscrite dans le
+# journal Rekor. Une image poussée à la main, ou depuis une branche, ou depuis
+# un autre dépôt, n'a pas cette identité : le pod est refusé à l'admission.
+#
+# Pourquoi une ImageValidatingPolicy et pas une ClusterPolicy `verifyImages` :
+# cosign v3 (celui des deux workflows) range la signature dans un « bundle »
+# Sigstore attaché comme référent OCI. Dans Kyverno v1.20.0, seul le
+# vérificateur des ImageValidatingPolicy lit ce format
+# (pkg/image/verifiers/ivpol/cosign, relevé pendant l'audit).
+#
+# Les autres images (Prometheus, Ollama, busybox...) ne sont pas concernées :
+# matchImageReferences ne garde que ghcr.io/abi0066/*.
+#
+# Portée :
+#   - pods, y compris les conteneurs éphémères (kubectl debug passe par la
+#     sous-ressource pods/ephemeralcontainers) ;
+#   - Deployment, ReplicaSet, StatefulSet, DaemonSet, Job, CronJob : Kyverno
+#     génère les mêmes règles pour ces contrôleurs (autogen). mutateDigest
+#     réécrit donc aussi leur template ; c'est pourquoi le manifest de l'agent
+#     porte déjà tag@digest dans Git ;
+#   - les namespaces kube-system et kyverno sont exclus d'office par les
+#     webhooks de Kyverno (namespaceSelector), ce qui évite qu'une panne de
+#     Kyverno bloque le plan de contrôle ou Kyverno lui-même.
+apiVersion: policies.kyverno.io/v1beta1
+kind: ImageValidatingPolicy
+metadata:
+  name: verify-abi0066-images
+  annotations:
+    policies.kyverno.io/title: Images du projet signées par ses workflows
+spec:
+  # Kyverno injoignable = pod refusé, pas accepté sans contrôle.
+  failurePolicy: Fail
+  validationActions:
+    - Deny
+  webhookConfiguration:
+    # Vérifier une signature interroge GHCR et Rekor : plus que les 10 s par
+    # défaut au premier pod.
+    timeoutSeconds: 30
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  matchImageReferences:
+    - glob: ghcr.io/abi0066/*
+  validationConfigurations:
+    # Le tag sha-… est remplacé par le digest vérifié : le kubelet tire
+    # exactement les octets signés, même si le tag était déplacé ensuite.
+    mutateDigest: true
+    verifyDigest: true
+    required: true
+  attestors:
+    - name: projectWorkflows
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: '^https://github\.com/Abi0066/(orders-api/\.github/workflows/ci\.yml|Production-Grade-Developer-Platform/\.github/workflows/images-release\.yml)@refs/heads/main$'
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.projectWorkflows])).all(e, e > 0)
+        && images.initContainers.map(image, verifyImageSignatures(image, [attestors.projectWorkflows])).all(e, e > 0)
+        && images.ephemeralContainers.map(image, verifyImageSignatures(image, [attestors.projectWorkflows])).all(e, e > 0)
+      message: >-
+        image ghcr.io/abi0066/* sans signature cosign des workflows du projet
+        (orders-api ci.yml ou images-release.yml, sur main)

@@ -16,7 +16,7 @@ cd "$REPO_ROOT"
 failed=0
 for k in gitops/platform/*/kustomization.yaml; do
     url=$(awk '$1 == "-" && $2 ~ /^https:\/\// { print $2; exit }' "$k")
-    expected=$(awk '/SHA-256/ { getline; gsub(/[# ]/, ""); print; exit }' "$k")
+    expected=$(awk '/SHA-256 du fichier/ { getline; gsub(/[# ]/, ""); print; exit }' "$k")
     [[ -n "$url" ]] || continue
     [[ -n "$expected" ]] || { warn "$k : ressource distante sans empreinte."; failed=1; continue; }
     actual=$(curl -fsSL --retry 3 "$url" | sha256sum | cut -d' ' -f1)

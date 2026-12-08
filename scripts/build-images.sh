@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# build-images.sh — Construit l'image de l'agent, tire les images tierces et
-# charge le tout dans le cluster.
+# build-images.sh — Construit l'image de l'agent (essais hors du cluster), tire
+# les images tierces et les charge dans le cluster.
 #
 # Le flux en deux temps est spécifique au développement local :
 #   1. podman build -> crée l'image sur la machine hôte
@@ -9,8 +9,8 @@
 #
 # Sur un cluster réel (EKS), l'étape 2 disparaît : l'image est poussée vers un
 # registre (ECR) et le kubelet la tire. Argo CD ne déploie que les
-# manifests : pour essayer une image avant sa publication, on la construit et
-# la charge ici.
+# manifests. Depuis la phase 5, l'agent du cluster est toujours l'image signée
+# de GHCR (voir la fin du script).
 #
 # Si le cluster n'existe pas encore, les images sont seulement construites :
 # bootstrap/up.sh les chargera en créant le cluster.
@@ -28,9 +28,10 @@ log "Runtime : $RUNTIME"
 # ---------------------------------------------------------------------------
 # Le tag est lu dans le manifest (lib.sh), pour correspondre EXACTEMENT à
 # celui que le kubelet va chercher. Depuis l'étape 6, c'est un nom GHCR
-# (`ghcr.io/...:sha-xxxxxxx`) publié par GitHub Actions. Construire ce tag en
-# local reste utile hors ligne : chargé dans le nœud, il est utilisé tel quel
-# (imagePullPolicy: IfNotPresent).
+# (`ghcr.io/...:sha-xxxxxxx`) publié par GitHub Actions. Depuis la phase 5, le
+# manifest épingle aussi le digest signé (`tag@sha256:...`) et Kyverno refuse
+# une image non signée : le kubelet tire toujours l'image signée de GHCR. Une
+# image de l'agent construite ici sert aux essais hors du cluster, pas au pod.
 build_image() {
     local context="$1" tag="$2"
     log "Construction de l'image $tag (contexte : $context)..."
@@ -76,18 +77,14 @@ if ! cluster_exists; then
     exit 0
 fi
 
-# Notre image est reconstruite sous le même tag : --force la recharge.
-load_image "$AGENT_IMAGE" --force
+# Seules les images tierces sont chargées. L'agent est déployé par son digest
+# signé : une image construite ici a un autre digest, et Kyverno la refuserait
+# (non signée). Pour qu'une modification de l'agent tourne dans le cluster, elle
+# passe par une PR, le workflow images-release.yml qui la signe, puis le bump
+# de gitops/aiops/aiops-agent.yaml.
 for image in "${THIRD_PARTY_IMAGES[@]}"; do
     load_image "$image"
 done
-
-# Le tag n'a pas changé : sans redémarrage, les pods garderaient l'ancienne
-# image. rollout restart recrée les pods, qui prennent celle qu'on vient de
-# charger.
-kubectl --context "kind-$CLUSTER_NAME" -n "$NAMESPACE" \
-    rollout restart deployment/aiops-agent 2>/dev/null \
-    || warn "Le deployment aiops-agent n'existe pas encore (make up)."
 
 echo
 log "Images construites et chargées."
