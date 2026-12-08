@@ -1,0 +1,126 @@
+# Phase 4 — le canary retiré est expliqué par l'agent
+# Capturé le 2026-12-08 07:41 UTC sur Fedora, Podman sans root, kind.
+
+## 1. Plateforme et image de l'agent
+$ kubectl --context kind-platform -n argocd get applications.argoproj.io
+NAME            SYNC STATUS   HEALTH STATUS
+aiops           Synced        Healthy
+argo-rollouts   Synced        Healthy
+envoy-gateway   Synced        Healthy
+gateway         Synced        Healthy
+observability   Synced        Healthy
+orders-api      Synced        Healthy
+root            Synced        Healthy
+
+$ kubectl --context kind-platform -n aiops get deploy aiops-agent -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+ghcr.io/abi0066/k8s-aiops-agent:sha-5bd95a4
+
+$ curl -s -m 5 'http://localhost:30093/api/v1/targets?state=active' | jq -r '.data.activeTargets[] | select(.labels.job=="argo-rollouts") | "\(.labels.job) \(.scrapeUrl) health=\(.health)"'
+argo-rollouts http://argo-rollouts-metrics.argo-rollouts.svc.cluster.local:8090/metrics health=up
+
+$ kubectl --context kind-platform auth can-i list analysisruns.argoproj.io -n orders --as=system:serviceaccount:aiops:aiops-agent
+yes
+
+$ kubectl --context kind-platform auth can-i get applications.argoproj.io/orders-api -n argocd --as=system:serviceaccount:aiops:aiops-agent
+yes
+
+$ kubectl --context kind-platform auth can-i get applications.argoproj.io/root -n argocd --as=system:serviceaccount:aiops:aiops-agent
+no
+
+$ kubectl --context kind-platform auth can-i patch rollouts.argoproj.io/orders-api -n orders --as=system:serviceaccount:aiops:aiops-agent
+no
+
+## 2. Release v3 avec FAIL_RATE=100, poussée dans Git
+$ ./scripts/bump-and-push.sh v3 100
+pushed: v3 (fail_rate=100%)
+waiting for ArgoCD to sync...
+synced to 4f43420 (sync=Synced)
+rollout phase: Progressing
+commit de la release : 4f4342037a38405f82578e11406b5b7940c57af6
+
+07:43:01  Rollout abandonné (phase Degraded)
+$ kubectl --context kind-platform -n orders get rollout orders-api -o jsonpath='{.status.message}{"\n"}'
+RolloutAborted: Rollout aborted update to revision 12: Background analysis phase error/failed: Metric "success-rate" assessed Failed due to failed (3) > failureLimit (2)
+
+## 3. Alerte OrdersApiRolloutAborted (Prometheus -> Alertmanager -> agent)
+$ curl -s -m 5 'http://localhost:30093/api/v1/query' --data-urlencode 'query=rollout_info{namespace="orders",phase="Abort"}' | jq -r '.data.result[] | "\(.metric.__name__){name=\(.metric.name),phase=\(.metric.phase)} \(.value[1])"'
+
+(Vide : la requête est partie à 07:43:01, avant le scrape suivant du contrôleur.
+Relevé après coup dans l'historique de Prometheus :)
+$ curl -s 'http://localhost:30093/api/v1/query_range' --data-urlencode 'query=rollout_info{namespace="orders",phase="Abort"} == 1' (07:42:30 -> 07:45:00, pas de 15 s)
+rollout_info{name=orders-api,phase=Abort} : 07:43:15 -> 07:44:15 (5 points à 1)
+
+07:43:56  alerte OrdersApiRolloutAborted en état firing
+$ curl -s -m 5 'http://localhost:30093/api/v1/alerts' | jq -r '.data.alerts[] | select(.labels.alertname=="OrdersApiRolloutAborted") | "[\(.state)] \(.labels.alertname) rollout=\(.labels.rollout) namespace=\(.labels.namespace)"'
+[firing] OrdersApiRolloutAborted rollout=orders-api namespace=orders
+
+## 4. Analyse de l'agent
+07:44:16  ligne ANALYSIS_RESULT de l'agent
+$ kubectl --context kind-platform -n aiops logs deploy/aiops-agent --since=15m | grep -E 'Webhook reçu|Analyse de l.alerte OrdersApiRolloutAborted|Verdict déterministe \(canary\)' | cut -c1-200
+2026-12-08 07:44:01,795 INFO     [aiops-agent] Webhook reçu : version=4 receiver=aiops-agent alerts=1 (firing=1)
+2026-12-08 07:44:01,796 INFO     [aiops-agent] Analyse de l'alerte OrdersApiRolloutAborted (sévérité=warning, namespace=orders)
+2026-12-08 07:44:01,806 INFO     [aiops-agent] Verdict déterministe (canary) :
+
+$ ./scripts/last-analysis.sh 15m
+{
+  "alertname": "OrdersApiRolloutAborted",
+  "verdict": "CanaryAnalysisFailed",
+  "confidence": "high",
+  "cause": "Argo Rollouts a retiré le canary v3 : la métrique success-rate a mesuré 0.0 % (0) alors que l'analyse exige >= 95.0 % (0.95) (3 mesures en échec, limite 2). Dernier commit synchronisé par Argo CD : 4f43420.",
+  "canary": {
+    "rollout": "orders-api",
+    "version": "v3",
+    "analysis_run": "orders-api-5c55f6f5c8-12",
+    "failed": [
+      {
+        "name": "success-rate",
+        "measured": 0.0,
+        "condition": "result[0] >= 0.95",
+        "failed": 3,
+        "failure_limit": 2
+      }
+    ],
+    "revision": "4f4342037a38405f82578e11406b5b7940c57af6"
+  },
+  "remediation": {
+    "status": "none",
+    "rollout": null,
+    "from": null,
+    "to": null,
+    "reason": "Argo Rollouts a déjà retiré le canary ; correction dans Git."
+  },
+  "analysis": "La cause racine de l'incident est que le canary v3 a été retiré par Argo Rollouts en raison d'une métrique success-rate de 0.0 %, alors que l'analyse exigeait un seuil de 95.0 %. La preuve déterminante est que l'AnalysisRun a évalué la métrique success-rate à 0.0 % et a échoué après 3 tentatives, dépassant la limite de 2 échecs autorisés. L'action corrective recommandée est de corriger la version dans Git (revert du commit 4f43420 ou nouveau commit), puis de laisser Argo CD synchroniser.",
+  "llm_ok": true,
+  "duration_s": 13.21
+}
+
+Contrôles sur la ligne ANALYSIS_RESULT (commit de la release : 4f43420) :
+  verdict                     : CanaryAnalysisFailed (confiance high)
+  commit Argo CD = release    : true
+  taux mesuré dans la cause   : true
+  seuil 95 % dans la cause    : true
+  commit court dans la cause  : true
+  remédiation                 : none
+  texte du LLM cite le commit : true
+  texte du LLM cite 95 %      : true
+
+$ kubectl --context kind-platform -n orders get rollout orders-api -o jsonpath='{.spec.template.spec.containers[0].image} generation={.metadata.generation}{"\n"}'
+ghcr.io/abi0066/orders-api:sha-367b5000307eed29f9fd84e5b71604f16e62ce90 generation=12
+
+## 5. Retour à v2 dans Git, l'alerte retombe
+$ ./scripts/bump-and-push.sh v2 0
+pushed: v2 (fail_rate=0%)
+waiting for ArgoCD to sync...
+synced to 0440c6c (sync=Synced)
+rollout phase: Healthy
+
+07:44:23  Rollout Healthy
+07:44:38  alerte OrdersApiRolloutAborted retombée
+$ kubectl --context kind-platform -n argocd get application orders-api -o jsonpath='sync={.status.sync.status} health={.status.health.status}{"\n"}'
+sync=Synced health=Healthy
+
+$ git log --oneline -3
+0440c6c release: orders-api v2 (fail_rate=0%)
+4f43420 release: orders-api v3 (fail_rate=100%)
+9316b4e chore(images): deploy agent sha-5bd95a4 (canary verdict)
+
