@@ -6,7 +6,8 @@
 #    déjà présentes sur l'hôte.
 # 2. Crée les Secrets générés localement (ensure-secrets.sh, jusqu'à Sealed
 #    Secrets en phase 5).
-# 3. Installe Argo CD, version épinglée, manifest vérifié par SHA-256.
+# 3. Installe Argo CD, version épinglée, manifest vérifié par SHA-256, et
+#    ajoute ses règles de santé (bootstrap/argocd-cm-patch.yaml).
 # 4. Applique l'application racine (gitops/root-app.yaml) : Argo CD déploie
 #    ensuite tout le reste depuis Git.
 #
@@ -78,6 +79,10 @@ install_argocd() {
     k -n argocd rollout status deploy/argocd-repo-server --timeout=300s
     k -n argocd rollout status deploy/argocd-server --timeout=300s
     k -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
+    # Règles de santé (Application, ImageValidatingPolicy) : sans elles, les
+    # sync waves n'attendent rien. Voir le fichier pour le détail.
+    k -n argocd patch configmap argocd-cm --type merge \
+        --patch-file "$REPO_ROOT/bootstrap/argocd-cm-patch.yaml" >/dev/null
 }
 
 # ---------------------------------------------------------------------------

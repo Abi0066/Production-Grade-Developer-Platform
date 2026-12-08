@@ -1,8 +1,11 @@
 # Les applications filles. L'ordre de création suit les sync waves
 # (annotation argocd.argoproj.io/sync-wave) : la plateforme (CRD d'Argo
-# Rollouts, Envoy Gateway puis la passerelle) avant l'observabilité, puis l'agent, puis
-# les applications. Une application qui arrive avant ses CRD réessaie
-# (syncPolicy.retry) au lieu d'échouer.
+# Rollouts, Envoy Gateway, Kyverno puis la passerelle et la politique de
+# signature) avant l'observabilité, puis l'agent, puis les applications.
+# La racine attend qu'une vague soit saine avant la suivante grâce aux règles
+# de santé de bootstrap/argocd-cm-patch.yaml : aucun pod ghcr.io/abi0066 ne
+# démarre avant que Kyverno vérifie les signatures. Une application qui arrive
+# avant ses CRD réessaie (syncPolicy.retry) au lieu d'échouer.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
