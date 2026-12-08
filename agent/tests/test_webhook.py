@@ -208,3 +208,30 @@ def test_live_probe_depends_on_nothing(client):
     response = client.get("/live")
     assert response.status_code == 200
     assert response.json() == {"status": "alive"}
+
+
+def test_canary_alert_takes_the_canary_path(monkeypatch):
+    """Une alerte qui nomme un Rollout ne cherche pas de pod et ne corrige rien."""
+    import asyncio
+
+    from app.models import Alert
+
+    seen = {}
+
+    async def fake_canary(alert, started):
+        seen["rollout"] = alert.labels["rollout"]
+
+    async def no_remediation(*_args, **_kwargs):
+        raise AssertionError("un canary retiré ne déclenche aucune correction")
+
+    monkeypatch.setattr(main, "analyze_canary_alert", fake_canary)
+    monkeypatch.setattr(main, "remediate", no_remediation)
+    alert = Alert(
+        labels={
+            "alertname": "OrdersApiRolloutAborted",
+            "namespace": "orders",
+            "rollout": "orders-api",
+        }
+    )
+    asyncio.run(main.analyze_one_alert(alert))
+    assert seen == {"rollout": "orders-api"}

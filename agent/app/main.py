@@ -57,6 +57,7 @@ from .collector import (
     find_target_pod,
     summarize_pod_status,
 )
+from .canary import collect_canary, diagnose_canary, format_canary_constraint
 from .diagnosis import diagnose, format_verdict_for_prompt
 from .llm import call_ollama, check_ollama_health
 from .models import Alert, AlertGroup
@@ -569,6 +570,12 @@ async def analyze_one_alert(alert: Alert) -> None:
         alert.namespace,
     )
 
+    # Un canary retiré par Argo Rollouts : pas de pod à examiner, l'incident
+    # est dans l'AnalysisRun. Chemin à part, voir le module `canary`.
+    if alert.labels.get("rollout"):
+        await analyze_canary_alert(alert, started)
+        return
+
     # Le namespace : on prend celui de l'alerte. S'il est absent — cas
     # réel pour une alerte comme « DemoAppDown », dont la métrique `up`
     # ne porte pas de label namespace — on retombe sur le namespace que
@@ -722,6 +729,96 @@ async def analyze_one_alert(alert: Alert) -> None:
                 "llm_error": result.get("error"),
                 "duration_s": round(elapsed, 2),
                 "collection_errors": evidence.errors,
+            },
+            ensure_ascii=False,
+        ),
+    )
+
+
+async def analyze_canary_alert(alert: Alert, started: datetime) -> None:
+    """Explique pourquoi Argo Rollouts a retiré un canary.
+
+    Le verdict (métrique, valeur mesurée, seuil, commit) est décidé par le
+    code à partir de l'AnalysisRun et de l'Application Argo CD. Aucune
+    correction : Argo Rollouts a déjà ramené le trafic sur la version
+    stable, et une version se corrige dans Git.
+    """
+    namespace = alert.namespace or WATCHED_NAMESPACE
+    rollout = alert.labels["rollout"]
+    ctx = await collect_canary(custom_objects, namespace, rollout)
+    verdict = diagnose_canary(ctx)
+    verdict_block = format_verdict_for_prompt(verdict) + "\n\n" + format_canary_constraint(ctx)
+    log.info("Verdict déterministe (canary) :\n%s", verdict_block)
+
+    context = f"ALERTE : {alert.alertname}\nSEVERITE : {alert.severity}\n" + ctx.to_prompt_context()
+    log.info("Preuves collectées (%d caractères) :\n%s", len(context), context)
+
+    result = {"ok": False, "analysis": None, "error": "LLM non appelé"}
+    if http_client is not None:
+        result = await call_ollama(
+            http_client, OLLAMA_URL, OLLAMA_MODEL, context, verdict_block, timeout=LLM_TIMEOUT
+        )
+    elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+
+    if result.get("ok"):
+        log.info(
+            "DIAGNOSTIC de %s (%.1fs) :\n%s", alert.alertname, elapsed, result.get("analysis")
+        )
+    else:
+        log.error(
+            "Diagnostic impossible pour %s (%.1fs) : %s",
+            alert.alertname,
+            elapsed,
+            result.get("error"),
+        )
+
+    log.info(
+        "ANALYSIS_RESULT %s",
+        json.dumps(
+            {
+                "timestamp": started.isoformat(),
+                "alertname": alert.alertname,
+                "severity": alert.severity,
+                "namespace": namespace,
+                "pod": None,
+                "canary": {
+                    "rollout": rollout,
+                    "rollout_phase": ctx.rollout_phase,
+                    "canary_version": ctx.canary_version,
+                    "canary_image": ctx.canary_image,
+                    "analysis_run": ctx.analysis_run,
+                    "analysis_phase": ctx.analysis_phase,
+                    "metrics": [
+                        {
+                            "name": m.name,
+                            "phase": m.phase,
+                            "measured": m.measured,
+                            "condition": m.condition,
+                            "threshold": m.threshold,
+                            "failed": m.failed,
+                            "failure_limit": m.failure_limit,
+                        }
+                        for m in ctx.metrics
+                    ],
+                    "argocd_app": ctx.argocd_app,
+                    "revision": ctx.revision,
+                },
+                "verdict": {
+                    "code": verdict.code,
+                    "cause": verdict.cause,
+                    "evidence": verdict.evidence,
+                    "confidence": verdict.confidence,
+                    "recommended_action": verdict.recommended_action,
+                },
+                "remediation": {
+                    "status": "none",
+                    "reason": "Argo Rollouts a déjà retiré le canary ; correction dans Git.",
+                },
+                "analysis": result.get("analysis"),
+                "llm_ok": result.get("ok"),
+                "llm_error": result.get("error"),
+                "duration_s": round(elapsed, 2),
+                "collection_errors": ctx.errors,
             },
             ensure_ascii=False,
         ),
