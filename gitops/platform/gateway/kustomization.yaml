@@ -1,0 +1,13 @@
+# La passerelle de la plateforme : une GatewayClass servie par Envoy Gateway,
+# un Gateway HTTP et la configuration du proxy Envoy (EnvoyProxy).
+#
+# Exposition sur kind, sans LoadBalancer : le Service du proxy est un NodePort
+# fixe (30080), que cluster/kind-config.yaml mappe sur 127.0.0.1:8080 de
+# l'hôte. Un NodePort répond sur tous les nœuds (kube-proxy) : le proxy peut
+# tourner sur n'importe lequel, sans hostPort ni nodeSelector.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - envoyproxy.yaml
+  - gatewayclass.yaml
+  - gateway.yaml

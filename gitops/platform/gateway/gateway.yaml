@@ -1,0 +1,17 @@
+# Point d'entrée HTTP unique de la plateforme. Les HTTPRoute de chaque
+# application (orders-api : gitops/apps/orders-api/httproute.yaml) s'y
+# attachent depuis leur propre namespace.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: platform
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: envoy
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All

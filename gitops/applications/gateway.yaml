@@ -1,0 +1,34 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gateway
+  namespace: argocd
+  annotations:
+    # Après envoy-gateway (-2), qui apporte les CRD et le contrôleur.
+    argocd.argoproj.io/sync-wave: "-1"
+  # Supprimer l'application supprime aussi ses ressources.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Abi0066/Production-Grade-Developer-Platform
+    targetRevision: main
+    path: gitops/platform/gateway
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: envoy-gateway-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+    syncOptions:
+      # GatewayClass, Gateway et EnvoyProxy attendent les CRD d'envoy-gateway :
+      # pas de dry-run tant qu'elles manquent, la synchronisation réessaie.
+      - SkipDryRunOnMissingResource=true

@@ -1,0 +1,30 @@
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: platform
+  namespace: envoy-gateway-system
+spec:
+  # Deux threads de travail au lieu d'un par CPU de l'hôte : les nœuds kind
+  # sous podman sont limités à 2048 tâches, threads compris (voir PLAN.md,
+  # « Risques et pièges connus »).
+  concurrency: 2
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 1
+      envoyService:
+        # Nom fixe : le générateur de charge et les scripts visent ce Service
+        # (sans ce champ, Envoy Gateway dérive un nom avec un hash).
+        name: envoy-platform
+        type: NodePort
+        # Le port d'écoute 80 du Gateway, publié sur un NodePort fixe que
+        # kind-config.yaml mappe sur l'hôte. La clé de fusion des ports d'un
+        # Service est `port`.
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - port: 80
+                  nodePort: 30080
