@@ -8,7 +8,7 @@
 #
 # Les modes de panne sont des routes d'orders-api (POST /chaos/crash,
 # POST /chaos/leak), actives seulement avec CHAOS_ENABLED=true (rollout.yaml).
-# Elles ne sont pas exposées par l'ingress pour la démo : le script les
+# Elles ne sont pas exposées par la passerelle pour la démo : le script les
 # appelle depuis le pod lui-même (`kubectl exec ... node -e fetch(...)`), ce
 # qui vise un pod précis. Les quatre autres continuent de servir.
 #

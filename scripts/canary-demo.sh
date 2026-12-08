@@ -41,7 +41,7 @@ wait_phase() { # wait_phase <Phase> <seconds>
   return 1
 }
 
-traffic_sample() { # 20 requests through the ingress, count X-App-Version
+traffic_sample() { # 20 requests through the Gateway, count X-App-Version
   for _ in $(seq 1 20); do
     curl -s -o /dev/null -D - -H 'Host: orders.local' --max-time 3 \
       "http://127.0.0.1:8080/api/orders" 2>/dev/null \
