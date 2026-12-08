@@ -74,7 +74,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: aiops-agent
-          image: ghcr.io/abi0066/k8s-aiops-agent:sha-8b80c34
+          image: ghcr.io/abi0066/k8s-aiops-agent:sha-5bd95a4
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
