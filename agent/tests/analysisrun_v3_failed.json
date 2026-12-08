@@ -1,0 +1,77 @@
+{
+  "metadata": {
+    "name": "orders-api-5c55f6f5c8-6",
+    "creationTimestamp": "2026-12-08T07:16:07Z",
+    "labels": {
+      "rollouts-pod-template-hash": "5c55f6f5c8"
+    },
+    "ownerReferences": [
+      {
+        "kind": "Rollout",
+        "name": "orders-api"
+      }
+    ]
+  },
+  "spec": {
+    "metrics": [
+      {
+        "name": "success-rate",
+        "successCondition": "result[0] >= 0.95",
+        "failureLimit": 2
+      },
+      {
+        "name": "canary-request-volume",
+        "successCondition": "result[0] > 0",
+        "failureLimit": 2
+      }
+    ]
+  },
+  "status": {
+    "phase": "Failed",
+    "message": "Metric \"success-rate\" assessed Failed due to failed (3) > failureLimit (2)",
+    "metricResults": [
+      {
+        "name": "success-rate",
+        "phase": "Failed",
+        "count": 3,
+        "failed": 3,
+        "successful": null,
+        "error": null,
+        "consecutiveError": null,
+        "measurements": [
+          {
+            "phase": "Failed",
+            "value": "[0]"
+          },
+          {
+            "phase": "Failed",
+            "value": "[0]"
+          },
+          {
+            "phase": "Failed",
+            "value": "[0]"
+          }
+        ]
+      },
+      {
+        "name": "canary-request-volume",
+        "phase": "Successful",
+        "count": 2,
+        "failed": null,
+        "successful": 2,
+        "error": null,
+        "consecutiveError": null,
+        "measurements": [
+          {
+            "phase": "Successful",
+            "value": "[1.8258277777777778]"
+          },
+          {
+            "phase": "Successful",
+            "value": "[2.41573]"
+          }
+        ]
+      }
+    ]
+  }
+}
