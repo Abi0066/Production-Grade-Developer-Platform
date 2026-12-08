@@ -198,3 +198,40 @@ tests:
       - eval_time: 15m
         alertname: OrdersApiHighErrorRate
         exp_alerts: []
+
+  # Canary retiré : l'alerte porte le label `rollout`, qui envoie l'agent sur
+  # le chemin canary (agent/app/canary.py). Elle attend 30 s, puis retombe
+  # dès que le Rollout redevient Healthy (nouveau commit dans Git).
+  - name: canary retiré -> alerte avec le nom du Rollout, puis retour au calme
+    interval: 15s
+    input_series:
+      # Abort de 1 min à 5 min, Healthy avant et après (séries relevées sur le
+      # contrôleur, docs/evidence/03-gateway-api.txt section 10).
+      - series: 'rollout_info{job="argo-rollouts", namespace="orders", name="orders-api", phase="Abort", strategy="canary", traffic_router=""}'
+        values: '0x3 1x16 0x8'
+      - series: 'rollout_info{job="argo-rollouts", namespace="orders", name="orders-api", phase="Healthy", strategy="canary", traffic_router=""}'
+        values: '1x3 0x16 1x8'
+    alert_rule_test:
+      # 15 s après l'abandon : `for: 30s` pas encore écoulé.
+      - eval_time: 75s
+        alertname: OrdersApiRolloutAborted
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: OrdersApiRolloutAborted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: orders-api
+              namespace: orders
+              name: orders-api
+              rollout: orders-api
+            exp_annotations:
+              summary: "Argo Rollouts a retiré le canary de orders-api"
+              description: >-
+                Argo Rollouts a abandonné le canary de orders-api : la
+                nouvelle version a été retirée et le trafic est servi par la
+                version stable. La correction passe par Git.
+              namespace: orders
+      - eval_time: 6m
+        alertname: OrdersApiRolloutAborted
+        exp_alerts: []
