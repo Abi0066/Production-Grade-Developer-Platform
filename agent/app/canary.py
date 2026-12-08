@@ -106,8 +106,9 @@ class CanaryContext:
             parts.append(f"MESSAGE DE L'ANALYSE : {self.analysis_message}")
         for m in self.metrics:
             parts.append(
-                f"METRIQUE {m.name} : phase={m.phase}, derniere mesure={m.raw_value}, "
-                f"condition={m.condition}, echecs={m.failed}, "
+                f"METRIQUE {m.name} : phase={m.phase}, derniere mesure={m.raw_value} "
+                f"(soit {_fmt(m.measured, m.threshold)}), condition={m.condition} "
+                f"(seuil {_threshold(m)}), echecs={m.failed}, "
                 f"limite d'echecs={m.failure_limit}, erreurs={m.errors}"
             )
         parts.append(
@@ -188,8 +189,11 @@ def pick_analysis_run(
 ) -> Optional[Dict[str, Any]]:
     """L'AnalysisRun du canary retiré.
 
-    On garde ceux qui appartiennent au Rollout, puis on préfère celui du hash
-    canary courant ; à défaut, le plus récent.
+    On garde ceux qui appartiennent au Rollout. Si le hash du canary est
+    connu, SEUL un AnalysisRun de ce hash convient : se rabattre sur le plus
+    récent ferait juger la version retirée sur l'analyse d'une autre version
+    (abandon manuel avant toute analyse, AnalysisRun purgé). Sans hash connu,
+    le plus récent.
     """
     owned = [
         ar
@@ -207,8 +211,7 @@ def pick_analysis_run(
             if ((ar.get("metadata") or {}).get("labels") or {}).get(POD_HASH_LABEL)
             == canary_hash
         ]
-        if same:
-            return same[-1]
+        return same[-1] if same else None
     return owned[-1] if owned else None
 
 
@@ -295,7 +298,10 @@ def diagnose_canary(ctx: CanaryContext) -> Verdict:
     errored = [m for m in ctx.metrics if m.phase == "Error"]
 
     if failed:
-        m = failed[0]
+        # La métrique que cite le message de l'AnalysisRun d'abord : c'est
+        # celle qui a fait échouer l'analyse, quel que soit l'ordre.
+        cited = [f for f in failed if f'"{f.name}"' in (ctx.analysis_message or "")]
+        m = (cited or failed)[0]
         limit = f", limite {m.failure_limit}" if m.failure_limit is not None else ""
         return Verdict(
             code="CanaryAnalysisFailed",
@@ -303,18 +309,22 @@ def diagnose_canary(ctx: CanaryContext) -> Verdict:
                 f"Argo Rollouts a retiré le canary {version} : la métrique "
                 f"{m.name} a mesuré {_fmt(m.measured, m.threshold)} alors que "
                 f"l'analyse exige {_threshold(m)} ({m.failed} mesures en "
-                f"échec{limit}). Version introduite par le commit {commit}."
+                f"échec{limit}). Dernier commit synchronisé par Argo CD : {commit}."
             ),
             evidence=(
                 f"AnalysisRun {ctx.analysis_run}: {m.name}={m.raw_value} "
                 f"(successCondition {m.condition}), failed={m.failed}"
-                + (f" > failureLimit={m.failure_limit}" if m.failure_limit is not None else "")
+                + (
+                    f" > failureLimit={m.failure_limit}"
+                    if m.failure_limit is not None and m.failed > m.failure_limit
+                    else ""
+                )
                 + f"; commit Argo CD {commit}"
             ),
             recommended_action=(
-                f"{NO_REMEDIATION} Corriger la version dans Git (revert du "
-                f"commit {commit} ou nouveau commit), puis laisser Argo CD "
-                "synchroniser."
+                f"{NO_REMEDIATION} Corriger la version dans Git ("
+                + (f"revert du commit {commit} ou " if ctx.short_revision else "")
+                + "nouveau commit), puis laisser Argo CD synchroniser."
             ),
             confidence="high",
         )
@@ -327,7 +337,7 @@ def diagnose_canary(ctx: CanaryContext) -> Verdict:
                 f"Argo Rollouts a retiré le canary {version} sans pouvoir le "
                 f"mesurer : la métrique {m.name} est en erreur ({m.errors} "
                 "erreurs). La version n'a pas été jugée mauvaise, la mesure a "
-                f"échoué. Commit {commit}."
+                f"échoué. Dernier commit synchronisé par Argo CD : {commit}."
             ),
             evidence=(
                 f"AnalysisRun {ctx.analysis_run}: {m.name} phase=Error, "
@@ -346,7 +356,7 @@ def diagnose_canary(ctx: CanaryContext) -> Verdict:
         cause=(
             f"Le canary {version} a été abandonné sans métrique en échec "
             "lisible (abandon manuel ou AnalysisRun introuvable). "
-            f"Commit {commit}."
+            f"Dernier commit synchronisé par Argo CD : {commit}."
         ),
         evidence=(
             f"rollout phase={ctx.rollout_phase}, message={ctx.rollout_message}, "
@@ -363,8 +373,9 @@ def diagnose_canary(ctx: CanaryContext) -> Verdict:
 def format_canary_constraint(ctx: CanaryContext) -> str:
     """Ce que la rédaction du LLM doit citer, en plus du verdict."""
     return (
-        "CONTRAINTE CANARY : cite la valeur mesuree, le seuil de la condition "
-        f"et le commit {ctx.short_revision or 'inconnu'}. N'invente aucune "
+        "CONTRAINTE CANARY : cite la valeur mesuree en pourcentage, le seuil en "
+        f"pourcentage et le commit {ctx.short_revision or 'inconnu'}, tels "
+        "qu'ecrits dans le verdict. N'invente aucune "
         "action dans le cluster : Argo Rollouts a deja retire le canary, la "
         "correction se fait dans Git."
     )
