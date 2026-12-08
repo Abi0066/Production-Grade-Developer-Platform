@@ -87,13 +87,16 @@ spec:
           emptyDir: {}
   strategy:
     canary:
-      # Rollouts owns the selectors of these two services and the weight
-      # annotations of the canary ingress it derives from stableIngress.
+      # Rollouts owns the selectors of these two services; the Gateway API
+      # plugin (gitops/platform/argo-rollouts) owns the backend weights of the
+      # HTTPRoute.
       stableService: orders-api-stable
       canaryService: orders-api-canary
       trafficRouting:
-        nginx:
-          stableIngress: orders-api
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: orders-api
+            namespace: orders
       maxSurge: 1
       maxUnavailable: 0
       # Real traffic weights (not just pod ratios): 20% -> 50% -> 100%.

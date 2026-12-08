@@ -4,8 +4,9 @@
 # probes and Prometheus scrapes, all of which return 200, so a 100%-broken
 # version would still show ~100% success and never roll back.
 #
-# It hits the ingress (not the services) so requests actually go through the
-# nginx weight split that Argo Rollouts configures.
+# It hits the Envoy proxy of the platform Gateway (not the services) so
+# requests actually go through the HTTPRoute weight split that Argo Rollouts
+# configures.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,7 +39,7 @@ spec:
               while true; do
                 for i in $(seq 1 20); do
                   wget -q -O /dev/null --header='Host: orders.local' \
-                    http://ingress-nginx-controller.ingress-nginx.svc.cluster.local/api/orders || true
+                    http://envoy-platform.envoy-gateway-system.svc.cluster.local/api/orders || true
                 done
                 sleep 1
               done

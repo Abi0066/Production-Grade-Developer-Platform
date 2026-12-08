@@ -8,6 +8,6 @@ resources:
   - services.yaml
   - analysis-template.yaml
   - rollout.yaml
-  - ingress.yaml
+  - httproute.yaml
   - loadgen.yaml
   - aiops-agent-rbac.yaml
