@@ -1,0 +1,19 @@
+# Envoy Gateway v1.10.0 : contrôleur Gateway API, manifest officiel de la
+# release, tel quel. Il apporte les CRD Gateway API (bundle v1.6.1, canal
+# experimental) et celles d'Envoy Gateway ; la GatewayClass, le Gateway et la
+# configuration du proxy vivent dans gitops/platform/gateway.
+#
+# Audit statique (phase 3) : une seule image, envoyproxy/gateway:v1.10.0 ;
+# pods non-root, racine en lecture seule, capacités retirées, ni hostPath ni
+# privileged ; webhook de mutation en failurePolicy Ignore, limité à son
+# namespace. Points notés : le contrôleur lit les secrets de tout le cluster
+# (nécessaire aux certificats TLS des Gateway) ; la ValidatingAdmissionPolicy
+# safe-upgrades refusera plus tard des CRD Gateway API « standard » posées
+# par-dessus ce bundle « experimental ».
+# SHA-256 du fichier au moment de l'audit :
+#   f87f4d59b983aa760da52a2a0002c612028106fe69beefdf3d30cfb03905944e
+# (vérifié en CI par scripts/check-upstream-manifests.sh)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/envoyproxy/gateway/releases/download/v1.10.0/install.yaml

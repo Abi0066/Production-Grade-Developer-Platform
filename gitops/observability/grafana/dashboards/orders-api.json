@@ -152,7 +152,7 @@
         "overrides": []
       },
       "id": 5,
-      "description": "Pendant un canary, deux ReplicaSets reçoivent du trafic : leurs parts suivent les poids de l'ingress."
+      "description": "Pendant un canary, deux ReplicaSets reçoivent du trafic : leurs parts suivent les poids de la HTTPRoute."
     },
     {
       "type": "timeseries",

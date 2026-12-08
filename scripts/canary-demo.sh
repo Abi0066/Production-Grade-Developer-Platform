@@ -41,7 +41,7 @@ wait_phase() { # wait_phase <Phase> <seconds>
   return 1
 }
 
-traffic_sample() { # 20 requests through the ingress, count X-App-Version
+traffic_sample() { # 20 requests through the Gateway, count X-App-Version
   for _ in $(seq 1 20); do
     curl -s -o /dev/null -D - -H 'Host: orders.local' --max-time 3 \
       "http://127.0.0.1:8080/api/orders" 2>/dev/null \
@@ -84,7 +84,7 @@ if wait_phase Degraded 480; then
 else
   echo "ERROR: the rollout was not aborted" >&2
 fi
-# Let nginx reload its upstream weights and the canary pods terminate, otherwise
+# Let Envoy apply the HTTPRoute weights (Gateway API plugin) and the canary pods terminate, otherwise
 # the traffic sample still catches the last seconds of the 20% canary.
 sleep 25
 { $KRO get rollout orders-api -n "$NS"

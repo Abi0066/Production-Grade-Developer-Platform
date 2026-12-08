@@ -2,8 +2,8 @@
 #
 # Fusion des configurations de k8s-aiops-agent et d'orders-gitops (phase 2) :
 #   - trois nœuds, pour tester un drain et les PodDisruptionBudget (phase 7) ;
-#   - les ports des deux projets, sans conflit : l'API server reprend le port
-#     choisi par kind, car 8443 sert désormais à l'ingress (HTTPS).
+#   - les ports des deux projets, sans conflit ; l'API server garde le port
+#     choisi par kind.
 #
 # Image des nœuds épinglée par digest : celle que kind v0.33.0 utilise par
 # défaut (pkg/apis/config/defaults/image.go), pour qu'une mise à jour de kind
@@ -16,30 +16,19 @@ apiVersion: kind.x-k8s.io/v1alpha4
 name: platform
 
 nodes:
-  # Le control-plane porte l'ingress : le contrôleur ingress-nginx du
-  # fournisseur « kind » se place sur le nœud labellisé ingress-ready=true et
-  # ouvre les hostPorts 80/443. Les mappings ci-dessous les exposent sur
-  # l'hôte sans port privilégié, ce qui marche avec Podman sans root.
+  # Les ports exposés sur l'hôte sont des NodePorts : ils écoutent sur tous
+  # les nœuds, les mapper sur le control-plane suffit, kube-proxy route vers
+  # le pod où qu'il soit. Ports non privilégiés : Podman sans root suffit.
   - role: control-plane
     image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
-    kubeadmConfigPatches:
-      - |
-        kind: InitConfiguration
-        nodeRegistration:
-          kubeletExtraArgs:
-            node-labels: "ingress-ready=true"
     extraPortMappings:
-      # Ingress (orders-api : http://localhost:8080 avec Host: orders.local)
-      - containerPort: 80
+      # Gateway de la plateforme, proxy Envoy (orders-api :
+      # http://localhost:8080 avec Host: orders.local). NodePort fixé par
+      # gitops/platform/gateway/envoyproxy.yaml.
+      - containerPort: 30080
         hostPort: 8080
         listenAddress: "127.0.0.1"
         protocol: TCP
-      - containerPort: 443
-        hostPort: 8443
-        listenAddress: "127.0.0.1"
-        protocol: TCP
-      # Les NodePorts écoutent sur tous les nœuds : les mapper sur le
-      # control-plane suffit, kube-proxy route vers le pod où qu'il soit.
       # Prometheus
       - containerPort: 30093
         hostPort: 30093

@@ -1,7 +1,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: ingress-nginx
+  name: envoy-gateway
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
@@ -13,10 +13,10 @@ spec:
   source:
     repoURL: https://github.com/Abi0066/Production-Grade-Developer-Platform
     targetRevision: main
-    path: gitops/platform/ingress-nginx
+    path: gitops/platform/envoy-gateway
   destination:
     server: https://kubernetes.default.svc
-    namespace: ingress-nginx
+    namespace: envoy-gateway-system
   syncPolicy:
     automated:
       prune: true
@@ -29,3 +29,6 @@ spec:
         maxDuration: 3m
     syncOptions:
       - CreateNamespace=true
+      # install.yaml fait ~4 Mo (CRD Gateway API et Envoy Gateway) : un apply
+      # classique dépasserait la taille de l'annotation last-applied.
+      - ServerSideApply=true

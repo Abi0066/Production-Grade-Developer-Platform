@@ -6,9 +6,10 @@
 #   ./scripts/bump-and-push.sh v2        # healthy release
 #   ./scripts/bump-and-push.sh v3 100    # release that fails 100% of /api/orders
 #
-# Phase 2: main now requires a pull request (ruleset), so the direct push
-# below is refused. The release flow is reworked in phase 3 (Gateway API),
-# when the v2 promotion and the v3 rollback are replayed.
+# The push goes to the CURRENT branch. main requires a pull request (ruleset),
+# so a direct push there is refused: release on a working branch that Argo CD
+# follows (make up GITOPS_REVISION=<branch>), as the phase 3 evidence does
+# (docs/evidence/03-gateway-api.txt), then merge it through a pull request.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$PATH"
