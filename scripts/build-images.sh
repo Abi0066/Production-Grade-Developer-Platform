@@ -28,9 +28,10 @@ log "Runtime : $RUNTIME"
 # ---------------------------------------------------------------------------
 # Le tag est lu dans le manifest (lib.sh), pour correspondre EXACTEMENT à
 # celui que le kubelet va chercher. Depuis l'étape 6, c'est un nom GHCR
-# (`ghcr.io/...:sha-xxxxxxx`) publié par GitHub Actions. Construire ce tag en
-# local reste utile hors ligne : chargé dans le nœud, il est utilisé tel quel
-# (imagePullPolicy: IfNotPresent).
+# (`ghcr.io/...:sha-xxxxxxx`) publié par GitHub Actions. Depuis la phase 5, le
+# manifest épingle aussi le digest signé (`tag@sha256:...`) et Kyverno refuse
+# une image non signée : le kubelet tire toujours l'image signée de GHCR. Une
+# image de l'agent construite ici sert aux essais hors du cluster, pas au pod.
 build_image() {
     local context="$1" tag="$2"
     log "Construction de l'image $tag (contexte : $context)..."

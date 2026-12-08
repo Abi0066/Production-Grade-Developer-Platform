@@ -54,7 +54,10 @@ image_in() {
 
 # Notre image, publiée sur GHCR (ou construite localement par make build).
 # orders-api vient de son propre dépôt : c'est une image tierce ici.
-AGENT_IMAGE="$(image_in gitops/aiops/aiops-agent.yaml)"
+# Le manifest épingle le digest signé (tag@sha256:...) ; construire et charger
+# une image se fait par le tag seul.
+AGENT_IMAGE_REF="$(image_in gitops/aiops/aiops-agent.yaml)"
+AGENT_IMAGE="${AGENT_IMAGE_REF%@*}"
 
 # Images publiques du cluster : toutes celles des manifests, sauf la nôtre.
 #
@@ -63,7 +66,7 @@ AGENT_IMAGE="$(image_in gitops/aiops/aiops-agent.yaml)"
 # `make build`.
 third_party_images() {
     find "$REPO_ROOT/gitops" -name '*.yaml' -exec \
-        awk -v ours="$AGENT_IMAGE" '
+        awk -v ours="$AGENT_IMAGE $AGENT_IMAGE_REF" '
             BEGIN { n = split(ours, a, " "); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
             $1 == "image:" && $2 !~ /^localhost\// && !($2 in keep) { print $2 }
         ' {} + | sort -u
