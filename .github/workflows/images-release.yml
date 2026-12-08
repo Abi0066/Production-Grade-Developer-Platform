@@ -8,6 +8,13 @@
 #           `sha-<7 caractères du commit>`. Ce que le cluster tire correspond
 #           exactement à un commit.
 #
+# Phase 5 : l'image publiée est ensuite signée (cosign, sans clé : le jeton
+# OIDC du workflow donne un certificat Fulcio de courte durée, inscrit dans
+# Rekor), accompagnée d'un SBOM SPDX attesté par cosign et d'une attestation
+# de provenance SLSA. Kyverno (gitops/platform/kyverno) refuse toute image
+# ghcr.io/abi0066/* dont la signature ne vient pas de ce workflow sur main,
+# ou du workflow ci.yml d'orders-api sur main.
+#
 # Pourquoi plus de bump automatique ?
 #   L'ancien job poussait directement sur main avec une deploy key exemptée
 #   des checks. Le ruleset `main` de ce dépôt exige une pull request pour
@@ -48,6 +55,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Signature sans clé : jeton OIDC -> certificat Fulcio de courte durée.
+      id-token: write
+      # Attestation de provenance (actions/attest-build-provenance).
+      attestations: write
     strategy:
       # Une matrice d'une seule image : garder la forme permet d'en ajouter
       # une sans réécrire le job. fail-fast: false, pour que l'échec de l'une
@@ -109,12 +120,53 @@ jobs:
           exit-code: "1"
 
       - name: Publication sur GHCR (image scannée)
-        run: docker push "${IMAGE}:${TAG}"
+        run: |
+          docker push "${IMAGE}:${TAG}"
+          # La signature vise le DIGEST, pas le tag : exactement les octets
+          # scannés puis poussés.
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${TAG}" | cut -d@ -f2)
+          echo "DIGEST=${digest}" >> "$GITHUB_ENV"
+
+      - uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v3.1.5
+
+      - name: Signature (cosign, sans clé)
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      # SBOM au format SPDX, produit par la même version de Trivy que le scan,
+      # puis attaché à l'image comme attestation signée.
+      - name: SBOM (Trivy, SPDX)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.TAG }}
+          version: v0.76.2
+          format: spdx-json
+          output: sbom.spdx.json
+
+      - name: Attestation du SBOM (cosign)
+        run: cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${IMAGE}@${DIGEST}"
+
+      - name: Attestation de provenance (SLSA)
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+
+      # La même vérification que celle de Kyverno : si elle échoue ici, le
+      # cluster refuserait l'image.
+      - name: Vérification de la signature
+        run: |
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/images-release.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            > /dev/null
 
       - name: Résumé
         run: |
           {
-            echo "Publié : \`${IMAGE}:${TAG}\`"
+            echo "Publié et signé : \`${IMAGE}:${TAG}\` (\`${DIGEST}\`)"
             echo
             echo "Pour le déployer : PR qui change ce tag dans gitops/."
           } >> "$GITHUB_STEP_SUMMARY"
