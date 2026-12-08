@@ -77,6 +77,14 @@ scrape_configs:
     static_configs:
       - targets: ["kube-state-metrics.aiops.svc.cluster.local:8080"]
 
+  # Le contrôleur Argo Rollouts : phase de chaque Rollout (rollout_info) et
+  # résultat de chaque AnalysisRun. Source de l'alerte OrdersApiRolloutAborted
+  # (phase 4). Les séries portent déjà `namespace` et `name` du Rollout ; on
+  # n'ajoute aucun label de cible, qui les renommerait en `exported_*`.
+  - job_name: argo-rollouts
+    static_configs:
+      - targets: ["argo-rollouts-metrics.argo-rollouts.svc.cluster.local:8090"]
+
   # Les pods qui demandent à être scrapés (annotations prometheus.io/*), un
   # par un : c'est ce dont l'analyse canary d'Argo Rollouts a besoin. Chaque
   # série doit porter le label `rollouts_pod_template_hash` du pod, pour

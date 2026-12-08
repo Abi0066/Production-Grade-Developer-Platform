@@ -147,3 +147,37 @@ groups:
           description: >-
             Plus de 5 % des requêtes /api/orders répondent en 5xx depuis plus
             de 5 minutes.
+
+  # -------------------------------------------------------------------------
+  # Groupe 4 : un canary retiré par Argo Rollouts (phase 4)
+  # -------------------------------------------------------------------------
+  # Source : le contrôleur Argo Rollouts (job `argo-rollouts`). Quand
+  # l'analyse d'un canary échoue, Argo Rollouts abandonne : le trafic revient
+  # sur la version stable, jusqu'au prochain commit dans Git. Rien à corriger
+  # dans le cluster ; l'alerte demande à l'agent d'EXPLIQUER le retrait
+  # (métrique, valeur, seuil, commit). Le label `rollout` aiguille l'agent
+  # vers ce chemin.
+  #
+  # Attention : l'objet Rollout affiche alors `status.phase: Degraded`, mais
+  # la métrique `rollout_info` porte `phase="Abort"` (relevé sur Argo Rollouts
+  # v1.10.2, docs/evidence/03-gateway-api.txt section 10). Une règle sur
+  # "Degraded" ne sonnerait jamais.
+  - name: orders-api-delivery
+    rules:
+      - alert: OrdersApiRolloutAborted
+        expr: |
+          label_replace(
+            max by (namespace, name) (rollout_info{namespace="orders", phase="Abort"}),
+            "rollout", "$1", "name", "(.+)"
+          ) == 1
+        for: 30s
+        labels:
+          severity: warning
+          component: orders-api
+        annotations:
+          summary: "Argo Rollouts a retiré le canary de {{ $labels.rollout }}"
+          description: >-
+            Argo Rollouts a abandonné le canary de {{ $labels.rollout }} : la
+            nouvelle version a été retirée et le trafic est servi par la
+            version stable. La correction passe par Git.
+          namespace: "{{ $labels.namespace }}"

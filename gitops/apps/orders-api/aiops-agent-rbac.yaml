@@ -11,6 +11,11 @@
 #                    quelle valeur reporter dans Git après un OOMKill.
 #                    Aucun patch : un patch lancerait un canary, et Argo CD
 #                    l'annulerait (agent/app/remediation.py, point 8).
+#                    Lu aussi après un canary retiré : version canary, hash,
+#                    annotation de suivi d'Argo CD (agent/app/canary.py) ;
+#   - analysisruns : la métrique en échec, la valeur mesurée et le seuil.
+#                    `list` ne se restreint pas par nom : l'agent filtre
+#                    ensuite sur le propriétaire (le Rollout orders-api).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -26,6 +31,9 @@ rules:
     resources: ["rollouts"]
     resourceNames: ["orders-api"]
     verbs: ["get"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["analysisruns"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

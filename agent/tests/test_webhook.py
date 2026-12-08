@@ -208,3 +208,74 @@ def test_live_probe_depends_on_nothing(client):
     response = client.get("/live")
     assert response.status_code == 200
     assert response.json() == {"status": "alive"}
+
+
+def test_canary_alert_takes_the_canary_path(monkeypatch):
+    """Une alerte qui nomme un Rollout ne cherche pas de pod et ne corrige rien."""
+    import asyncio
+
+    from app.models import Alert
+
+    seen = {}
+
+    async def fake_canary(alert, started):
+        seen["rollout"] = alert.labels["rollout"]
+
+    async def no_remediation(*_args, **_kwargs):
+        raise AssertionError("un canary retiré ne déclenche aucune correction")
+
+    monkeypatch.setattr(main, "analyze_canary_alert", fake_canary)
+    monkeypatch.setattr(main, "remediate", no_remediation)
+    alert = Alert(
+        labels={
+            "alertname": "OrdersApiRolloutAborted",
+            "namespace": "orders",
+            "rollout": "orders-api",
+        }
+    )
+    asyncio.run(main.analyze_one_alert(alert))
+    assert seen == {"rollout": "orders-api"}
+
+
+def test_canary_alert_end_to_end_logs_the_verdict(monkeypatch, caplog):
+    """Collecte, verdict, LLM factice, puis la ligne ANALYSIS_RESULT lue par
+    scripts/last-analysis.sh : le vrai câblage, sans cluster."""
+    import asyncio
+    import json
+    import logging
+    from datetime import datetime, timezone
+
+    from app.models import Alert
+    from tests.test_canary import REVISION, FakeCustomObjects
+
+    prompts = {}
+
+    async def fake_ollama(_http, _url, _model, context, verdict_block, timeout=0):
+        prompts["context"], prompts["verdict"] = context, verdict_block
+        return {"ok": True, "analysis": "texte du LLM", "error": None, "duration_s": 1.0}
+
+    monkeypatch.setattr(main, "custom_objects", FakeCustomObjects())
+    monkeypatch.setattr(main, "http_client", object())
+    monkeypatch.setattr(main, "call_ollama", fake_ollama)
+    alert = Alert(
+        labels={
+            "alertname": "OrdersApiRolloutAborted",
+            "namespace": "orders",
+            "rollout": "orders-api",
+            "severity": "warning",
+        }
+    )
+    with caplog.at_level(logging.INFO, logger="aiops-agent"):
+        asyncio.run(main.analyze_canary_alert(alert, datetime.now(timezone.utc)))
+
+    line = next(r.getMessage() for r in caplog.records if "ANALYSIS_RESULT" in r.getMessage())
+    result = json.loads(line.split("ANALYSIS_RESULT ", 1)[1])
+    assert result["verdict"]["code"] == "CanaryAnalysisFailed"
+    assert result["canary"]["revision"] == REVISION
+    assert result["remediation"]["status"] == "none"
+    assert result["analysis"] == "texte du LLM"
+    assert result["collection_errors"] == []
+    failed = [m for m in result["canary"]["metrics"] if m["phase"] == "Failed"]
+    assert failed[0]["name"] == "success-rate" and failed[0]["threshold"] == 0.95
+    # Le LLM reçoit le verdict chiffré et la contrainte de citer le commit.
+    assert "95.0 %" in prompts["verdict"] and "4f3c2b1" in prompts["verdict"]

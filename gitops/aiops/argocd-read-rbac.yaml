@@ -1,0 +1,35 @@
+# Droit de l'agent IA de lire UNE Application Argo CD : orders-api.
+#
+# Après un canary retiré, l'agent cite le commit qu'Argo CD a synchronisé
+# (`status.sync.revision`) : c'est le commit qui a introduit la version
+# refusée (agent/app/canary.py). Un Role limité à ce nom, en lecture : rien
+# sur les autres Applications, ni sur les Secrets du namespace argocd
+# (identifiants des dépôts, jeton admin).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: aiops-agent-read-orders-app
+  namespace: argocd
+  labels:
+    app: aiops-agent
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    resourceNames: ["orders-api"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: aiops-agent-read-orders-app
+  namespace: argocd
+  labels:
+    app: aiops-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: aiops-agent-read-orders-app
+subjects:
+  - kind: ServiceAccount
+    name: aiops-agent
+    namespace: aiops
