@@ -9,3 +9,26 @@ kind: Kustomization
 namespace: argo-rollouts
 resources:
   - https://github.com/argoproj/argo-rollouts/releases/download/v1.10.2/install.yaml
+  - gatewayapi-plugin-rbac.yaml
+
+# Plugin de routage Gateway API (argoproj-labs, v0.18.0), qui pilote les poids
+# de l'HTTPRoute d'orders-api pendant un canary. Le contrôleur télécharge le
+# binaire au démarrage dans son emptyDir plugin-bin et refuse de le charger si
+# son SHA-256 diffère (utils/plugin/downloader.go, checkShaOfPlugin).
+#
+# Audit statique (phase 3) : code sans os/exec, sans réseau sortant ni accès
+# fichier hors de l'API Kubernetes ; aucun replace dans go.mod ; binaire Go
+# statique construit par GitHub Actions depuis le commit du tag (13e63f3),
+# empreinte identique à celle publiée par l'API GitHub. Réserve : pas de
+# signature ni de provenance SLSA.
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: argo-rollouts-config
+      data:
+        trafficRouterPlugins: |-
+          - name: argoproj-labs/gatewayAPI
+            location: https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases/download/v0.18.0/gatewayapi-plugin-linux-amd64
+            sha256: b18ffefd53416f3c630d655e938fdf5b5b38bbf724326e20a124556bb134720d
