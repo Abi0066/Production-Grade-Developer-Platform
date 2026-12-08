@@ -6,6 +6,12 @@
 # réécrit (20 -> 50 -> 100), puis les remet à 100 / 0 sur le nouveau stable.
 # Argo CD ignore ces poids (ignoreDifferences de
 # gitops/applications/orders-api.yaml) : ce n'est pas une dérive.
+#
+# Les valeurs par défaut de l'API (group/kind des références, `matches` sur
+# PathPrefix /) sont écrites ici. Le plugin réécrit l'objet entier, valeurs par
+# défaut comprises, dans l'annotation last-applied-configuration ; si Git les
+# omet, le diff à trois voies d'Argo CD conclut que Git veut les retirer, et
+# l'Application reste OutOfSync après chaque canary (relevé en phase 3).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -15,15 +21,25 @@ metadata:
     app: orders-api
 spec:
   parentRefs:
-    - name: platform
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: platform
       namespace: envoy-gateway-system
   hostnames:
     - orders.local
   rules:
-    - backendRefs:
-        - name: orders-api-stable
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: orders-api-stable
           port: 80
           weight: 100
-        - name: orders-api-canary
+        - group: ""
+          kind: Service
+          name: orders-api-canary
           port: 80
           weight: 0
