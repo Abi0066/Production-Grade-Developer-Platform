@@ -42,8 +42,7 @@ intervention manuelle.
 
 ## Statut
 
-Les phases 0 à 4 de [PLAN.md](PLAN.md) sont livrées ; la phase 5 (sécurité) est en
-cours. Chaque phase se termine par une preuve brute (sorties de commandes) rangée dans
+Les phases 0 à 5 de [PLAN.md](PLAN.md) sont livrées. Chaque phase se termine par une preuve brute (sorties de commandes) rangée dans
 [`docs/evidence/`](docs/evidence/).
 
 | Phase | Ce qui fonctionne | Preuve |
@@ -54,7 +53,7 @@ cours. Chaque phase se termine par une preuve brute (sorties de commandes) rang�
 | 2b. orders-api, cible des incidents | Démos crash et fuite mémoire sur orders-api, diagnostiquées par l'agent AIOps | [02b-orders-api-failure-modes.txt](docs/evidence/02b-orders-api-failure-modes.txt) |
 | 3. Gateway API | Envoy Gateway remplace ingress-nginx ; Argo Rollouts règle les poids du canary par une HTTPRoute ; promotion de v2 et retour arrière de v3 rejoués | [03-gateway-api.txt](docs/evidence/03-gateway-api.txt) |
 | 4. Le canary et l'agent | L'alerte `OrdersApiRolloutAborted` déclenche l'agent, qui explique un canary annulé : métrique, valeur mesurée, seuil et commit | [04-canary-agent.txt](docs/evidence/04-canary-agent.txt) |
-| 5. Sécurité (en cours) | La CI signe désormais les images de l'agent (cosign sans clé), avec SBOM et provenance ; l'image déployée sur `main` n'est pas encore signée. À venir : refus des images non signées par Kyverno, Pod Security Standards « restricted », Sealed Secrets, Cilium et NetworkPolicy | à venir |
+| 5. Sécurité | Images de l'agent signées (cosign sans clé) et refusées par Kyverno sans signature ; Pod Security Standards « restricted » sur `aiops` et `orders` ; Secrets scellés dans Git (Sealed Secrets) ; NetworkPolicy en refus par défaut, appliquées par kindnet | [05a-signed-images.txt](docs/evidence/05a-signed-images.txt), [05b-pod-security-network.txt](docs/evidence/05b-pod-security-network.txt) |
 
 Restent les phases 6 à 9 : observabilité (OpenTelemetry, Loki, Tempo), zero downtime
 prouvé par k6, Terraform vérifié en CI, puis la vitrine. Ce README sera alors réécrit en
@@ -69,10 +68,16 @@ avec root.
 
 ```bash
 make setup   # installe kind et kubectl dans ~/.local/bin, sans root
+NEW_KEY=1 make seal-secrets   # fork seulement : nouvelle clé de scellement, puis committer et pousser
 make up      # cluster kind, Argo CD, puis tout le reste depuis Git
 make ports   # URL d'accès (orders-api, Prometheus, Grafana, Argo CD)
 make down    # détruit le cluster
 ```
+
+Les Secrets sont chiffrés dans Git pour une seule clé, gardée hors du dépôt dans
+`~/.config/production-grade-platform/sealed-secrets/`. Sans elle, `make up` s'arrête et
+dit quoi faire : restaurer sa sauvegarde, ou (pour un fork) créer une nouvelle clé avec
+`make seal-secrets`, committer, pousser, puis viser sa branche avec `GITOPS_REVISION`.
 
 Au premier démarrage, Ollama télécharge son modèle : compter jusqu'à 20 minutes. La
 mémoire est le risque principal ; voir « Risques et pièges connus » dans
