@@ -69,10 +69,16 @@ spec:
       labels:
         app: ollama
     spec:
-      # Ollama reste root : les modèles déjà présents dans le PVC lui
-      # appartiennent. Le reste du durcissement s'applique (seccomp, aucune
-      # capacité Linux, pas d'élévation de privilèges).
+      # Pod Security Standards « restricted » (phase 5) : Ollama ne tourne
+      # plus en root. Le PVC est créé par local-path en mode 0777 et HOME
+      # pointe vers un emptyDir : l'utilisateur 1000 y écrit modèles, clés et
+      # journal. Un PVC rempli par une ancienne version (root) n'est plus
+      # inscriptible : recréer le cluster (make down && make up).
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       # --- initContainer : télécharge le modèle -------------------------
@@ -84,6 +90,8 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-c"]
           env:
+            - name: HOME
+              value: "/home/ollama"
             - name: OLLAMA_MODEL
               valueFrom:
                 configMapKeyRef:
@@ -129,13 +137,13 @@ spec:
           volumeMounts:
             - name: models
               mountPath: /models
-            # /tmp et /root/.ollama restent inscriptibles : le serveur y écrit
+            # /tmp et /home/ollama (HOME) restent inscriptibles : le serveur y écrit
             # son journal et son état interne. Tout le reste du rootfs est en
             # lecture seule.
             - name: tmp
               mountPath: /tmp
             - name: ollama-home
-              mountPath: /root/.ollama
+              mountPath: /home/ollama
           resources:
             requests:
               memory: "256Mi"
@@ -159,8 +167,16 @@ spec:
               value: "/models"
             - name: OLLAMA_HOST
               value: "0.0.0.0:11434"
-            - name: OLLAMA_VULKAN
-              value: "1"
+            # Inférence sur CPU. Le GPU de l'hôte (/dev/dri, Vulkan) n'est
+            # plus monté : deux gels complets de la machine de développement
+            # (8 et 9 décembre 2026, affichage figé, aucune trace dans le
+            # journal) sont survenus pendant un make up, au moment où Ollama
+            # partageait la carte AMD du bureau. Le montage demandait aussi un
+            # volume hostPath, interdit par « restricted ». Le verdict ne
+            # dépend pas du LLM : seul le texte arrive plus lentement
+            # (LLM_TIMEOUT de l'agent : 300 s).
+            - name: HOME
+              value: "/home/ollama"
             - name: OLLAMA_CONTEXT_LENGTH
               value: "4096"
           ports:
@@ -172,9 +188,7 @@ spec:
             - name: tmp
               mountPath: /tmp
             - name: ollama-home
-              mountPath: /root/.ollama
-            - name: dri
-              mountPath: /dev/dri
+              mountPath: /home/ollama
           resources:
             requests:
               memory: "4Gi"
@@ -202,14 +216,6 @@ spec:
         - name: models
           persistentVolumeClaim:
             claimName: ollama-models
-        # Le GPU de l'hôte, pour l'inférence Vulkan (OLLAMA_VULKAN).
-        # DirectoryOrCreate : sur une machine sans GPU, /dev/dri n'existe
-        # pas ; un répertoire vide est créé et Ollama tourne sur CPU au lieu
-        # de bloquer le pod au démarrage.
-        - name: dri
-          hostPath:
-            path: /dev/dri
-            type: DirectoryOrCreate
         # Les deux seuls chemins inscriptibles du rootfs (voir container).
         - name: tmp
           emptyDir: {}
