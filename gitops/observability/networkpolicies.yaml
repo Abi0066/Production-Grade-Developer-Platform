@@ -1,0 +1,97 @@
+# NetworkPolicy du namespace aiops, partie observabilité (phase 5).
+#
+# Entrées refusées par défaut ; chaque composant n'accepte que ses clients.
+# Les sorties restent ouvertes : Prometheus scrape tout le cluster, l'agent
+# parle à l'API Kubernetes. Les règles de l'agent et d'Ollama sont dans
+# gitops/aiops/networkpolicies.yaml.
+#
+# 10.89.0.0/24 : réseau podman des nœuds kind. Un accès par NodePort depuis
+# l'hôte arrive avec l'adresse d'un nœud comme source.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: aiops
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: prometheus
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # Grafana (tableaux de bord) et l'agent (preuves du diagnostic).
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [grafana, aiops-agent]}
+        # Argo Rollouts : l'AnalysisTemplate du canary interroge Prometheus.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: argo-rollouts
+        # NodePort 30093 depuis l'hôte.
+        - ipBlock:
+            cidr: 10.89.0.0/24
+      ports:
+        - {protocol: TCP, port: 9090}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: grafana
+  policyTypes: [Ingress]
+  ingress:
+    # NodePort 30094 depuis l'hôte.
+    - from:
+        - ipBlock:
+            cidr: 10.89.0.0/24
+      ports:
+        - {protocol: TCP, port: 3000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: alertmanager
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - {protocol: TCP, port: 9093}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kube-state-metrics-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: kube-state-metrics
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - {protocol: TCP, port: 8080}

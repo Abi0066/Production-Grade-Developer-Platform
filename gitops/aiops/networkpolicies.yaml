@@ -1,0 +1,42 @@
+# NetworkPolicy de l'agent et d'Ollama (namespace aiops, phase 5). Le refus
+# par défaut des entrées est posé par gitops/observability/networkpolicies.yaml.
+#
+#   - l'agent n'accepte que les webhooks d'Alertmanager (et le scrape de
+#     Prometheus) : un pod d'un autre namespace ne peut pas lui envoyer de
+#     fausse alerte, même avec le jeton ;
+#   - Ollama n'accepte que l'agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aiops-agent-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: aiops-agent
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [alertmanager, prometheus]}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ollama-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: ollama
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: aiops-agent
+      ports:
+        - {protocol: TCP, port: 11434}

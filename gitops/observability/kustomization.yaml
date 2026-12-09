@@ -16,6 +16,7 @@ resources:
   # (vague -1) y crée les premiers pods, qui doivent déjà passer par les Pod
   # Security Standards « restricted » portés par ses labels.
   - namespace.yaml
+  - networkpolicies.yaml
   - kube-state-metrics.yaml
   - alertmanager/alertmanager-deployment.yaml
   - prometheus/prometheus.yaml
