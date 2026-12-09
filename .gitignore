@@ -37,3 +37,13 @@ venv/
 *.tar
 *.log
 *.pid
+
+# Clés privées : jamais dans Git. La clé de Sealed Secrets vit dans
+# ~/.config/production-grade-platform/sealed-secrets/ (scripts/seal-secrets.sh) ;
+# seul son certificat public, bootstrap/sealing-cert.crt, est versionné.
+*.key
+*.key.*
+tls.key
+sealed-secrets-key*
+# Fichiers temporaires de scripts/seal-secrets.sh
+gitops/observability/secrets/.*

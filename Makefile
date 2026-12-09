@@ -16,7 +16,7 @@ NAMESPACE    ?= aiops
 
 .PHONY: help setup up down build demo-crash demo-oom status apps logs ports \
         clean-images agent-logs agent-health test lint validate last-analysis \
-        grafana-password argocd-password
+        grafana-password argocd-password seal-secrets
 
 ## help : affiche cette aide
 help:
@@ -101,6 +101,11 @@ agent-health:
 ## last-analysis : dernier diagnostic de l'agent, formaté
 last-analysis:
 	@./scripts/last-analysis.sh
+
+## seal-secrets : crée la clé de scellement si besoin et scelle les Secrets manquants
+# NEW_KEY=1 pour une nouvelle clé (fork), RESEAL=1 pour changer les valeurs.
+seal-secrets:
+	@./scripts/seal-secrets.sh
 
 ## grafana-password : affiche le mot de passe admin Grafana (local uniquement)
 # Le mot de passe vit dans un Secret, jamais dans Git. Cette cible existe pour

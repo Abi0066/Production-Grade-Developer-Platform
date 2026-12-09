@@ -123,9 +123,9 @@ spec:
             # Jeton partagé avec Alertmanager. `optional: true` : le pod
             # démarre même si le Secret n'existe pas encore, et /webhook
             # répond 503 avec un message explicite, au lieu de laisser le pod
-            # en CreateContainerConfigError. Le Secret est créé par
-            # bootstrap/ensure-secrets.sh (appelé par bootstrap/up.sh),
-            # jamais versionné.
+            # en CreateContainerConfigError. Le Secret est déchiffré par Sealed
+            # Secrets depuis gitops/observability/secrets/ (scripts/
+            # seal-secrets.sh) : seule sa version chiffrée est dans Git.
             - name: WEBHOOK_TOKEN
               valueFrom:
                 secretKeyRef:

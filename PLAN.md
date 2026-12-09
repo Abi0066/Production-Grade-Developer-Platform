@@ -102,7 +102,8 @@ Dix phases, dans un ordre où chacune laisse une plateforme qui fonctionne. Les 
    - À faire : une règle d'alerte sur l'abandon d'un rollout ; un nouveau verdict déterministe dans `diagnosis.py`, qui lit l'AnalysisRun (métrique en échec, valeur mesurée, seuil) et le commit synchronisé par Argo CD. Aucune correction automatique : Argo Rollouts a déjà annulé. Le LLM rédige l'explication, et le verdict est couvert par des tests unitaires.
    - Fini quand : déployer v3 avec `FAIL_RATE=100` produit une analyse qui cite le taux mesuré, le seuil de 95 % et le commit, rangée dans les preuves.
 5. **Une sécurité non contournable**
-   - À faire : reprendre la signature cosign, le SBOM et la provenance d'orders-api pour les images de l'agent ; une politique Kyverno qui refuse toute image `ghcr.io/abi0066/*` non signée par les workflows du projet ; le niveau « restricted » des Pod Security Standards ; Sealed Secrets à la place de `ensure-secrets.sh` ; Cilium comme réseau, pour que les NetworkPolicy s'appliquent vraiment.
+   - À faire : reprendre la signature cosign, le SBOM et la provenance d'orders-api pour les images de l'agent ; une politique Kyverno qui refuse toute image `ghcr.io/abi0066/*` non signée par les workflows du projet ; le niveau « restricted » des Pod Security Standards ; Sealed Secrets à la place de `ensure-secrets.sh` ; des NetworkPolicy qui s'appliquent vraiment.
+   - Écart (2026-12-09) : pas de Cilium. kindnet, le CNI par défaut de kind, applique déjà les NetworkPolicy (vérifié : un deny-all coupe un flux qui passait juste avant). On évite le risque de Cilium sur Podman sans root et on garde la mémoire pour la plateforme.
    - Fini quand : trois preuves existent. Une image non signée est refusée, un flux interdit est bloqué, et un scan de secrets en CI ne trouve rien en clair.
 6. **Une observabilité complète**
    - À faire : instrumenter orders-api avec OpenTelemetry, ajouter un OTel Collector, Loki pour les logs et Tempo pour les traces, reliés dans Grafana. L'agent lit désormais les logs dans Loki, qui survivent au redémarrage du pod.
@@ -133,13 +134,13 @@ Sept choix bloquent la phase 0. Écris ton choix dans la dernière colonne (« O
 
 ## Risques et pièges connus
 
-Le risque principal est la mémoire de la machine : la plateforme complète additionne tout ce que les deux clusters faisaient séparément, plus Loki, Tempo, Kyverno et Cilium.
+Le risque principal est la mémoire de la machine : la plateforme complète additionne tout ce que les deux clusters faisaient séparément, plus Loki, Tempo et Kyverno.
 
 | Risque | Ce qui peut arriver | Parade |
 | --- | --- | --- |
 | Mémoire insuffisante | Le cluster rame ou des pods sont tués par manque de mémoire | Sortir Ollama du cluster ou prendre un modèle plus léger ; mesurer la RAM à chaque phase |
 | Limites inotify | Avec trois nœuds, containerd et le repo-server d'Argo CD épuisent les instances, comme les deux README le signalent déjà | Relever `fs.inotify.max_user_instances` et `max_user_watches` dans le script d'amorçage |
-| Cilium sur kind avec Podman sans root | L'installation résiste ou le réseau des pods casse | Tester Cilium seul d'abord ; Calico en repli |
+| Cilium sur kind avec Podman sans root | L'installation résiste ou le réseau des pods casse | Levé en phase 5 : Cilium écarté, kindnet applique les NetworkPolicy |
 | Kyverno trop strict | Il bloque Ollama, Grafana ou ses propres pods | Viser seulement `ghcr.io/abi0066/*`, et passer en mode « Audit » avant « Enforce » |
 | Plugin Gateway API d'Argo Rollouts | Une version moins mûre que l'intégration ingress-nginx | Levé en phase 3 : plugin v0.18.0 vérifié par SHA-256, promotion et retour arrière rejoués (`docs/evidence/03-gateway-api.txt`) ; ingress-nginx retiré |
 | Logique Flux dans l'agent | Les tests de `test_remediation.py` cassent à la phase 2 | Réécrire ces tests en même temps que la règle |

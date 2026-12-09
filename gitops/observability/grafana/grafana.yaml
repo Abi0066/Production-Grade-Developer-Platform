@@ -71,8 +71,8 @@ spec:
             - name: GF_AUTH_ANONYMOUS_ORG_ROLE
               value: "Viewer"
             # Mot de passe admin : aucune valeur par défaut dans un dépôt
-            # public. Le Secret est créé une fois par
-            # bootstrap/ensure-secrets.sh (comme le jeton du webhook) ;
+            # public. Le Secret est déchiffré par Sealed Secrets (comme le jeton
+            # du webhook, gitops/observability/secrets/) ;
             # `make grafana-password` l'affiche en local.
             # `optional: false` : sans Secret, le pod refuse de démarrer
             # plutôt que de retomber sur le mot de passe par défaut de Grafana.

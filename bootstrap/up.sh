@@ -4,8 +4,9 @@
 #
 # 1. Crée le cluster kind (cluster/kind-config.yaml) et y charge les images
 #    déjà présentes sur l'hôte.
-# 2. Crée les Secrets générés localement (ensure-secrets.sh, jusqu'à Sealed
-#    Secrets en phase 5).
+# 2. Charge la clé de scellement de Sealed Secrets (hors du dépôt) : le
+#    contrôleur, installé ensuite par Argo CD, déchiffre les SealedSecrets
+#    de Git avec elle.
 # 3. Installe Argo CD, version épinglée, manifest vérifié par SHA-256, et
 #    ajoute ses règles de santé (bootstrap/argocd-cm-patch.yaml).
 # 4. Applique l'application racine (gitops/root-app.yaml) : Argo CD déploie
@@ -51,6 +52,37 @@ check_inotify() {
             die "Arrêt : relancer après la commande ci-dessus (ou IGNORE_INOTIFY=1 pour passer outre)."
         fi
     fi
+}
+
+# ---------------------------------------------------------------------------
+# 2. Clé de scellement
+# ---------------------------------------------------------------------------
+# La clé privée vit dans $SEALING_KEY_DIR (0700/0600), jamais dans Git. Elle
+# entre dans kube-system avec le label que le contrôleur Sealed Secrets lit au
+# démarrage. Son contenu passe par un tube, sans être affiché.
+load_sealing_key() {
+    local key="$SEALING_KEY_DIR/tls.key" crt="$SEALING_KEY_DIR/tls.crt"
+    if [[ ! -f "$key" || ! -f "$crt" ]]; then
+        warn "Clé de scellement absente : $SEALING_KEY_DIR"
+        warn "Restaurer sa sauvegarde, ou repartir d'une nouvelle clé :"
+        warn "    NEW_KEY=1 make seal-secrets   puis committer et pousser"
+        die "Arrêt : sans cette clé, les SealedSecrets de Git ne se déchiffrent pas."
+    fi
+    local local_fp repo_fp
+    local_fp="$(pubkey_fingerprint "$crt")"
+    repo_fp="$(pubkey_fingerprint "$SEALING_CERT")"
+    if [[ "$local_fp" != "$repo_fp" ]]; then
+        die "La clé de $SEALING_KEY_DIR ne correspond pas à bootstrap/sealing-cert.crt."
+    fi
+    if k -n kube-system get secret sealed-secrets-key-platform >/dev/null 2>&1; then
+        log "Clé de scellement déjà dans le cluster."
+        return 0
+    fi
+    log "Chargement de la clé de scellement dans kube-system."
+    k -n kube-system create secret tls sealed-secrets-key-platform \
+        --cert="$crt" --key="$key" --dry-run=client -o yaml |
+        k label --local -f - sealedsecrets.bitnami.com/sealed-secrets-key=active -o yaml |
+        k create -f - >/dev/null
 }
 
 # ---------------------------------------------------------------------------
@@ -123,7 +155,7 @@ main() {
     log "Runtime : $RUNTIME."
     check_inotify
     prepare_cluster
-    "$REPO_ROOT/bootstrap/ensure-secrets.sh"
+    load_sealing_key
     install_argocd
     apply_root_app
     wait_for_apps

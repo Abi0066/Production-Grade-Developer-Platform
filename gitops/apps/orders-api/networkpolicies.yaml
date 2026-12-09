@@ -1,0 +1,92 @@
+# NetworkPolicy du namespace orders (phase 5). kindnet, le CNI de kind, les
+# applique (vérifié : un deny-all coupe un flux qui passait juste avant).
+#
+# Tout est refusé, en entrée comme en sortie, sauf :
+#   - le DNS du cluster, pour tous les pods ;
+#   - orders-api <- proxy Envoy (trafic utilisateur) et <- Prometheus (métriques) ;
+#   - loadgen -> proxy Envoy (il passe par la passerelle, comme un client).
+# orders-api n'ouvre aucune connexion sortante : un pod compromis ne joint ni
+# l'API Kubernetes, ni Internet, ni les autres namespaces.
+# Les sondes du kubelet viennent du nœud et ne sont pas filtrées par kindnet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: orders
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: orders
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orders-api-ingress
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels:
+      app: orders-api
+  policyTypes: [Ingress]
+  ingress:
+    # Le proxy Envoy de la passerelle (HTTPRoute orders.local).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+      ports:
+        - {protocol: TCP, port: 3000}
+    # Prometheus (job kubernetes-pods, annotation prometheus.io/port: 3000).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aiops
+          podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - {protocol: TCP, port: 3000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loadgen-egress
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels:
+      app: loadgen
+  policyTypes: [Egress]
+  egress:
+    # Service envoy-platform:80 -> port 10080 du proxy.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+      ports:
+        - {protocol: TCP, port: 10080}

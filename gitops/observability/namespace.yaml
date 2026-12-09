@@ -1,0 +1,29 @@
+# Namespace dédié au projet.
+#
+# Isoler l'application de démonstration, l'agent IA et le monitoring dans un
+# namespace propre a plusieurs effets :
+#   - les RBAC de l'agent sont limités à ce namespace (principe du moindre
+#     privilège) ;
+#   - `kubectl delete namespace aiops` nettoie tout d'un coup ;
+#   - les quotas de ressources peuvent être posés par namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aiops
+  annotations:
+    # Argo CD ne supprime jamais un namespace entier (et tout ce qu'il
+    # contient), même si le manifest change d'application ou disparaît.
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    app.kubernetes.io/part-of: k8s-aiops-agent
+    # Pod Security Standards (phase 5) : niveau « restricted » appliqué par
+    # l'admission native de Kubernetes. Un pod root, avec une capacité, sans
+    # seccomp ou avec un volume hostPath est refusé. Version épinglée sur
+    # celle du cluster kind (kindest/node v1.37) pour que les règles ne
+    # changent pas avec une montée de version.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37

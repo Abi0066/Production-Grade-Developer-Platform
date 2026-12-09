@@ -1,0 +1,29 @@
+# Sealed Secrets v0.41.2 : déchiffre dans le cluster les SealedSecrets
+# versionnés dans Git (gitops/observability/secrets/).
+#
+# Manifest officiel de la release, épinglé par empreinte. Audit statique du
+# 2026-12-08, revérifié le 2026-12-09 (dossier `untrusted` du scratchpad) :
+# 11 objets (CRD SealedSecret, Deployment, ServiceAccount, RBAC, 2 Services),
+# aucun hook, aucun script, ni Unicode invisible ni ligne obfusquée ; image
+# docker.io/bitnami/sealed-secrets-controller:0.41.2 ; pod déjà durci
+# (non-root, seccomp, aucune capacité, rootfs en lecture seule).
+#
+# scripts/check-upstream-manifests.sh recalcule l'empreinte ci-dessous en CI.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - https://github.com/bitnami-labs/sealed-secrets/releases/download/v0.41.2/controller.yaml
+# SHA-256 du fichier au moment de l'audit :
+#   5973b18ef77ae91e464bac62542a12c48844a08da69d80e45a8fc7f0d67fe205
+patches:
+  # Pas de rotation automatique : par défaut le contrôleur génère une nouvelle
+  # clé tous les 30 jours, dans le cluster seulement. La clé reste celle que
+  # bootstrap/up.sh charge depuis ~/.config (voir scripts/seal-secrets.sh).
+  # Le manifest d'origine déclare `args: []` : le remplacement n'efface rien.
+  - target:
+      kind: Deployment
+      name: sealed-secrets-controller
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/args
+        value: ["--key-renew-period=0"]

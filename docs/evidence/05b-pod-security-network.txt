@@ -1,0 +1,268 @@
+# Phase 5 (3/3) — Pod Security Standards « restricted », Secrets scellés dans Git, NetworkPolicy en refus par défaut
+# Capturé le 2026-12-09 07:55 UTC sur Fedora (noyau 7.3.8), Podman sans root, kind.
+# Cluster recréé depuis zéro : make down && make up GITOPS_REVISION=phase-5-hardening (671a7ae)
+# Script de collecte : aucune valeur de Secret n'est affichée (noms de clés et empreintes seulement).
+#
+# Résumé :
+#   - aiops et orders imposent restricted (v1.37) ; tous leurs pods sont conformes ; un pod root est refusé.
+#     kube-system (5 pods) et local-path-storage (2) ne passeraient pas restricted : ce sont les composants
+#     de kind (kube-proxy, kindnet, provisionneur de volumes), qui ont besoin du réseau ou des chemins de
+#     l'hôte. argocd, argo-rollouts, envoy-gateway-system et kyverno passeraient déjà (0 avertissement).
+#   - Ollama tourne en uid 1000, sur CPU (100% CPU) : le GPU de l'hôte n'est plus monté.
+#   - Les deux Secrets viennent de SealedSecrets (owner=SealedSecret), déchiffrés avec la clé chargée par
+#     bootstrap/up.sh ; même empreinte de clé publique dans le cluster, le dépôt et ~/.config.
+#     Aucune clé privée versionnée ; trivy fs (secrets) ne trouve rien. Le jeton scellé est accepté par l'agent.
+#   - Flux autorisés : loadgen -> Envoy -> orders-api, hôte -> NodePorts, toutes les cibles Prometheus up,
+#     agent -> Ollama/Prometheus/API. Flux interdits : un pod de default ne joint ni orders-api, ni l'agent,
+#     ni Ollama, ni Prometheus (délai dépassé) alors qu'il joint Envoy ; loadgen ne joint ni Prometheus ni l'API.
+#   - Le scan de secrets tourne aussi en CI (scripts/validate.sh, étape « trivy fs (secrets) »).
+
+================================================================
+== Contexte
+================================================================
+
+$ date -u +%Y-%m-%dT%H:%M:%SZ
+2026-12-09T07:51:59Z
+
+$ git -C /home/abi/Documents/pgdp-sealed log --oneline -1
+671a7ae fix(phase-5): address review of secrets and network policies
+
+$ kubectl --context kind-platform config current-context 2>/dev/null || echo kind-platform
+kind-platform
+
+$ kubectl --context kind-platform -n argocd get applications.argoproj.io
+NAME               SYNC STATUS   HEALTH STATUS
+aiops              Synced        Healthy
+argo-rollouts      Synced        Healthy
+envoy-gateway      Synced        Healthy
+gateway            Synced        Healthy
+kyverno            Synced        Healthy
+kyverno-policies   Synced        Healthy
+observability      Synced        Healthy
+orders-api         Synced        Healthy
+root               Synced        Healthy
+sealed-secrets     Synced        Healthy
+
+================================================================
+== 1. Pod Security Standards : restricted sur aiops et orders
+================================================================
+
+$ kubectl --context kind-platform get ns aiops orders -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/enforce-version,pod-security.kubernetes.io/audit,pod-security.kubernetes.io/warn
+NAME     STATUS   AGE   ENFORCE      ENFORCE-VERSION   AUDIT        WARN
+aiops    Active   10m   restricted   v1.37             restricted   restricted
+orders   Active   10m   restricted   v1.37             restricted   restricted
+
+# Réappliquer le label en dry-run serveur : l'API liste les pods existants qui violeraient restricted (aucune ligne Warning = tous conformes).
+
+$ kubectl --context kind-platform label --dry-run=server --overwrite ns aiops pod-security.kubernetes.io/enforce=restricted
+namespace/aiops not labeled (server dry run)
+
+$ kubectl --context kind-platform label --dry-run=server --overwrite ns orders pod-security.kubernetes.io/enforce=restricted
+namespace/orders not labeled (server dry run)
+
+# Un pod root est refusé à l'admission (dry-run serveur, rien n'est créé).
+
+$ kubectl --context kind-platform -n aiops run root-probe --image=docker.io/library/busybox:1.36 --restart=Never --dry-run=server --overrides='{"spec":{"securityContext":{"runAsUser":0}}}' -- sleep 1
+Error from server (Forbidden): pods "root-probe" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "root-probe" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "root-probe" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "root-probe" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0), seccompProfile (pod or container "root-probe" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+$ kubectl --context kind-platform -n orders run root-probe --image=docker.io/library/busybox:1.36 --restart=Never --dry-run=server --overrides='{"spec":{"securityContext":{"runAsUser":0}}}' -- sleep 1
+Error from server (Forbidden): pods "root-probe" is forbidden: violates PodSecurity "restricted:v1.37": allowPrivilegeEscalation != false (container "root-probe" must set securityContext.allowPrivilegeEscalation=false), unrestricted capabilities (container "root-probe" must set securityContext.capabilities.drop=["ALL"]), runAsNonRoot != true (pod or container "root-probe" must set securityContext.runAsNonRoot=true), runAsUser=0 (pod must not set runAsUser=0), seccompProfile (pod or container "root-probe" must set securityContext.seccompProfile.type to "RuntimeDefault" or "Localhost")
+
+# Namespaces de la plateforme (pas d'enforce) : ce que restricted refuserait aujourd'hui.
+
+$ kubectl --context kind-platform label --dry-run=server --overwrite ns argocd pod-security.kubernetes.io/enforce=restricted | grep -c Warning
+0
+
+$ kubectl --context kind-platform label --dry-run=server --overwrite ns argo-rollouts pod-security.kubernetes.io/enforce=restricted | grep -c Warning
+0
+
+$ kubectl --context kind-platform label --dry-run=server --overwrite ns envoy-gateway-system pod-security.kubernetes.io/enforce=restricted | grep -c Warning
+0
+
+$ kubectl --context kind-platform label --dry-run=server --overwrite ns kyverno pod-security.kubernetes.io/enforce=restricted | grep -c Warning
+0
+
+$ kubectl --context kind-platform label --dry-run=server --overwrite ns kube-system pod-security.kubernetes.io/enforce=restricted | grep -c Warning
+5
+
+$ kubectl --context kind-platform label --dry-run=server --overwrite ns local-path-storage pod-security.kubernetes.io/enforce=restricted | grep -c Warning
+2
+
+# Ollama : non-root, inférence sur CPU (plus de GPU de l'hôte).
+
+$ kubectl --context kind-platform -n aiops exec deploy/ollama -c ollama -- id -u
+1000
+
+$ kubectl --context kind-platform -n aiops get deploy ollama -o jsonpath='{.spec.template.spec.securityContext}{"\n"}{.spec.template.spec.volumes[*].name}{"\n"}'
+{"fsGroup":1000,"runAsGroup":1000,"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}}
+models tmp ollama-home
+
+$ kubectl --context kind-platform -n aiops exec deploy/ollama -c ollama -- ollama run qwen2.5-coder:7b 'Réponds seulement : OK' 2>/dev/null | tail -1
+
+
+$ kubectl --context kind-platform -n aiops exec deploy/ollama -c ollama -- ollama ps
+NAME                ID              SIZE      PROCESSOR    CONTEXT    RUNNER      UNTIL              
+qwen2.5-coder:7b    dae161e27b0e    5.1 GB    100% CPU     4096       llamacpp    4 minutes from now    
+
+================================================================
+== 2. Sealed Secrets
+================================================================
+
+$ kubectl --context kind-platform -n kube-system get deploy sealed-secrets-controller -o jsonpath='{.spec.template.spec.containers[0].image} {.spec.template.spec.containers[0].args}{"\n"}'
+docker.io/bitnami/sealed-secrets-controller:0.41.2 ["--key-renew-period=0"]
+
+$ kubectl --context kind-platform -n kube-system get pods -l name=sealed-secrets-controller
+NAME                                         READY   STATUS    RESTARTS   AGE
+sealed-secrets-controller-5bd6cf5c56-hvz69   1/1     Running   0          11m
+
+# Clé de scellement chargée par bootstrap/up.sh (nom et label seulement).
+
+$ kubectl --context kind-platform -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o jsonpath='{range .items[*]}{.metadata.name} {.type} sealed-secrets-key={.metadata.labels.sealedsecrets\.bitnami\.com/sealed-secrets-key}{"\n"}{end}'
+sealed-secrets-key-platform kubernetes.io/tls sealed-secrets-key=active
+
+$ kubectl --context kind-platform -n aiops get sealedsecrets.bitnami.com -o custom-columns=NAME:.metadata.name,SYNCED:.status.conditions[0].status,REASON:.status.conditions[0].type
+NAME                  SYNCED   REASON
+aiops-grafana-admin   True     Synced
+aiops-webhook-token   True     Synced
+
+# Secrets déchiffrés : propriétaire et noms des clés, jamais les valeurs.
+
+$ kubectl --context kind-platform -n aiops get secret aiops-webhook-token -o go-template='{{.metadata.name}} owner={{(index .metadata.ownerReferences 0).kind}} keys={{range $k, $v := .data}}{{$k}} {{end}}{{"\n"}}'
+aiops-webhook-token owner=SealedSecret keys=token 
+
+$ kubectl --context kind-platform -n aiops get secret aiops-grafana-admin -o go-template='{{.metadata.name}} owner={{(index .metadata.ownerReferences 0).kind}} keys={{range $k, $v := .data}}{{$k}} {{end}}{{"\n"}}'
+aiops-grafana-admin owner=SealedSecret keys=password 
+
+# Empreinte de la clé publique : cluster = certificat versionné = clé locale.
+cluster   : 114b768565820d9efc53e5723a4292635891d809c86b244f1a23bf3262f403ed
+dépôt     : 114b768565820d9efc53e5723a4292635891d809c86b244f1a23bf3262f403ed
+clé locale: 114b768565820d9efc53e5723a4292635891d809c86b244f1a23bf3262f403ed
+
+$ stat -c '%a %n' /home/abi/.config/production-grade-platform/sealed-secrets /home/abi/.config/production-grade-platform/sealed-secrets/tls.key
+700 /home/abi/.config/production-grade-platform/sealed-secrets
+600 /home/abi/.config/production-grade-platform/sealed-secrets/tls.key
+
+# Rien de privé dans Git.
+
+$ git -C /home/abi/Documents/pgdp-sealed ls-files | grep -E '\.key$|tls\.key' || echo 'aucun fichier .key versionné'
+aucun fichier .key versionné
+
+$ git -C /home/abi/Documents/pgdp-sealed grep -l 'PRIVATE KEY' || echo 'aucune clé privée dans les fichiers versionnés'
+aucune clé privée dans les fichiers versionnés
+
+$ cd /home/abi/Documents/pgdp-sealed && trivy fs --scanners secret --exit-code 1 --quiet . && echo 'trivy fs (secrets) : rien trouvé'
+
+Report Summary
+
+┌────────────────────────┬──────┬─────────┐
+│         Target         │ Type │ Secrets │
+├────────────────────────┼──────┼─────────┤
+│ agent/requirements.txt │ pip  │    -    │
+└────────────────────────┴──────┴─────────┘
+Legend:
+- '-': Not scanned
+- '0': Clean (no security findings detected)
+
+trivy fs (secrets) : rien trouvé
+
+# Le jeton scellé fonctionne : Alertmanager l'envoie, l'agent l'accepte.
+
+$ kubectl --context kind-platform -n aiops exec deploy/alertmanager -- sh -c 'wget -q -O - --header "Authorization: Bearer $(cat /etc/alertmanager-token/token)" --header "Content-Type: application/json" --post-data "{\"version\":\"4\",\"status\":\"resolved\",\"alerts\":[]}" http://aiops-agent.aiops.svc.cluster.local:8080/webhook'
+{"status":"accepted","analyzed":0,"reason":"no firing alerts"}
+================================================================
+== 3. NetworkPolicy (kindnet)
+================================================================
+
+$ kubectl --context kind-platform get networkpolicy -n orders
+NAME                 POD-SELECTOR     AGE
+allow-dns            <none>           10m
+default-deny         <none>           10m
+loadgen-egress       app=loadgen      10m
+orders-api-ingress   app=orders-api   10m
+
+$ kubectl --context kind-platform get networkpolicy -n aiops
+NAME                         POD-SELECTOR             AGE
+aiops-agent-ingress          app=aiops-agent          10m
+alertmanager-ingress         app=alertmanager         10m
+default-deny-ingress         <none>                   10m
+grafana-ingress              app=grafana              10m
+kube-state-metrics-ingress   app=kube-state-metrics   10m
+ollama-ingress               app=ollama               10m
+prometheus-ingress           app=prometheus           10m
+
+# Flux autorisés.
+
+$ kubectl --context kind-platform -n orders exec deploy/loadgen -- wget -q -T 5 -O /dev/null -S --header 'Host: orders.local' http://envoy-platform.envoy-gateway-system.svc.cluster.local/api/orders 2>&1 | head -1
+  HTTP/1.1 200 OK
+
+$ curl -s -o /dev/null -w 'host -> Prometheus NodePort : HTTP %{http_code}\n' http://localhost:30093/-/ready
+host -> Prometheus NodePort : HTTP 200
+
+$ curl -s -o /dev/null -w 'host -> Grafana NodePort    : HTTP %{http_code}\n' http://localhost:30094/api/health
+host -> Grafana NodePort    : HTTP 200
+
+$ curl -s -o /dev/null -w 'host -> Envoy -> orders-api : HTTP %{http_code}\n' -H 'Host: orders.local' http://localhost:8080/api/orders
+host -> Envoy -> orders-api : HTTP 200
+
+# Toutes les cibles Prometheus répondent (scrapes autorisés).
+
+$ curl -s 'http://localhost:30093/api/v1/query?query=count%20by%20(job)%20(up%3D%3D0)' ; echo
+{"status":"success","data":{"resultType":"vector","result":[]}}
+
+$ curl -s 'http://localhost:30093/api/v1/query?query=count%20by%20(job)%20(up%3D%3D1)' | python3 -c 'import json,sys; [print(r["metric"]["job"], r["value"][1]) for r in json.load(sys.stdin)["data"]["result"]]'
+prometheus 1
+kubernetes-nodes 3
+kubernetes-cadvisor 3
+kube-state-metrics 1
+argo-rollouts 1
+kubernetes-pods 7
+
+# L'agent joint Ollama et Prometheus (son endpoint /health teste ses dépendances).
+
+$ kubectl --context kind-platform -n aiops exec deploy/aiops-agent -- python3 -c 'import urllib.request;print(urllib.request.urlopen("http://localhost:8080/health").read().decode())'
+{"status":"ok","model":"qwen2.5-coder:7b","checks":{"ollama":{"ok":true,"models":["qwen2.5-coder:7b"],"error":null},"prometheus":{"ok":true,"error":null},"kubernetes":{"ok":true,"error":null},"model_present":true}}
+
+# Flux interdits : délai dépassé au lieu d'une réponse.
+
+$ kubectl --context kind-platform -n default run np-intruder --image=docker.io/library/busybox:1.36 --restart=Never --command -- sleep 600 >/dev/null; kubectl --context kind-platform -n default wait --for=condition=Ready pod/np-intruder --timeout=90s
+pod/np-intruder condition met
+
+$ kubectl --context kind-platform -n default exec np-intruder -- wget -q -T 5 -O /dev/null http://orders-api-stable.orders.svc.cluster.local/api/orders && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+$ kubectl --context kind-platform -n default exec np-intruder -- wget -q -T 5 -O /dev/null http://aiops-agent.aiops.svc.cluster.local:8080/live && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+$ kubectl --context kind-platform -n default exec np-intruder -- wget -q -T 5 -O /dev/null http://ollama.aiops.svc.cluster.local:11434/api/tags && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+$ kubectl --context kind-platform -n default exec np-intruder -- wget -q -T 5 -O /dev/null http://prometheus.aiops.svc.cluster.local:9090/-/ready && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+# Témoin : depuis ce même pod, un service sans NetworkPolicy répond (le pod a bien du réseau).
+
+$ kubectl --context kind-platform -n default exec np-intruder -- wget -q -T 5 -O /dev/null -S http://envoy-platform.envoy-gateway-system.svc.cluster.local/ 2>&1 | head -1
+  HTTP/1.1 404 Not Found
+
+# Sorties de orders : loadgen ne joint ni Prometheus ni l'API Kubernetes.
+
+$ kubectl --context kind-platform -n orders exec deploy/loadgen -- wget -q -T 5 -O /dev/null http://prometheus.aiops.svc.cluster.local:9090/-/ready && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+$ kubectl --context kind-platform -n orders exec deploy/loadgen -- wget -q -T 5 -O /dev/null --no-check-certificate https://kubernetes.default.svc/healthz && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+$ kubectl --context kind-platform -n default delete pod np-intruder --wait=false
+pod "np-intruder" deleted from default namespace
