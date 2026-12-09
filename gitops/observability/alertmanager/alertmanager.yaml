@@ -74,8 +74,8 @@ receivers:
         # Authentification du webhook : sans ce jeton, n'importe quel pod du
         # cluster pourrait forger une alerte et déclencher une analyse — voire
         # un patch de Deployment via l'auto-guérison. Le fichier est monté
-        # depuis le Secret `aiops-webhook-token`, créé une fois par
-        # bootstrap/ensure-secrets.sh.
+        # depuis le Secret `aiops-webhook-token`, déchiffré par Sealed Secrets
+        # (gitops/observability/secrets/, chiffré par scripts/seal-secrets.sh).
         #
         # Le Secret est monté en `optional: false` : sans lui, Alertmanager
         # reste Pending au lieu de démarrer avec une configuration invalide.

@@ -105,7 +105,7 @@ DEDUP_WINDOW_S = float(os.environ.get("DEDUP_WINDOW_S", "600"))
 # Vide = webhook non configuré : on REFUSE les requêtes (503) au lieu
 # d'accepter n'importe qui. Un webhook ouvert est un chemin d'écriture : un
 # pod compromis pourrait forger une alerte, et l'agent a le droit de patcher
-# un Deployment. Le Secret est créé par bootstrap/ensure-secrets.sh ; il
+# un Deployment. Le Secret vient d'un SealedSecret (scripts/seal-secrets.sh) ; il
 # est monté en `optional: true`, donc le pod démarre même sans lui et
 # répond 503 avec un message explicite.
 WEBHOOK_TOKEN = os.environ.get("WEBHOOK_TOKEN", "")
@@ -439,7 +439,7 @@ async def webhook(request: Request, background_tasks: BackgroundTasks) -> JSONRe
     if not WEBHOOK_TOKEN:
         log.error(
             "WEBHOOK_TOKEN absent : /webhook refuse les requêtes. "
-            "Lancer bootstrap/ensure-secrets.sh, puis redémarrer le pod."
+            "Vérifier le SealedSecret aiops-webhook-token, puis redémarrer le pod."
         )
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

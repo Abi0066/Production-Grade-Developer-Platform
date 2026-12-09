@@ -94,8 +94,8 @@ spec:
         # `optional: false` est volontaire : sans le jeton, Alertmanager
         # refuserait de charger sa configuration (credentials_file absent).
         # Rester Pending avec l'événement « secret not found » est plus clair
-        # qu'un CrashLoopBackOff. Le Secret est créé par
-        # bootstrap/ensure-secrets.sh avant tout apply.
+        # qu'un CrashLoopBackOff. Le Secret vient du SealedSecret de la même
+        # application (gitops/observability/secrets/).
         - name: webhook-token
           secret:
             secretName: aiops-webhook-token
