@@ -52,6 +52,17 @@ image_in() {
     awk '$1 == "image:" { print $2; exit }' "$REPO_ROOT/$1"
 }
 
+# Clé de scellement de Sealed Secrets : hors du dépôt, jamais dans Git.
+# Voir scripts/seal-secrets.sh.
+SEALING_KEY_DIR="${SEALING_KEY_DIR:-$HOME/.config/production-grade-platform/sealed-secrets}"
+SEALING_CERT="$REPO_ROOT/bootstrap/sealing-cert.crt"
+
+# Empreinte SHA-256 de la clé publique d'un certificat : compare deux
+# certificats sans rien afficher de secret.
+pubkey_fingerprint() {
+    openssl x509 -in "$1" -noout -pubkey | openssl sha256 | awk '{ print $NF }'
+}
+
 # Notre image, publiée et signée sur GHCR (make build la construit pour des
 # essais hors du cluster).
 # orders-api vient de son propre dépôt : c'est une image tierce ici.
