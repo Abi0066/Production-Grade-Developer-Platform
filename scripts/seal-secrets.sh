@@ -53,18 +53,28 @@ if [[ ! -f "$key" ]]; then
     log "Nouvelle clé de scellement dans $SEALING_KEY_DIR."
     mkdir -p "$SEALING_KEY_DIR"
     chmod 700 "$SEALING_KEY_DIR"
+    # Générée à côté puis renommée : une génération interrompue ne laisse
+    # jamais une clé à moitié écrite sous le nom attendu.
+    gen="$(mktemp -d "$SEALING_KEY_DIR/.new.XXXXXX")"
+    trap 'rm -rf "$gen"' EXIT
     openssl req -x509 -nodes -newkey rsa:4096 -days 3650 \
         -subj "/CN=sealed-secret/O=production-grade-platform" \
-        -keyout "$key" -out "$crt" 2>/dev/null
-    chmod 600 "$key" "$crt"
+        -keyout "$gen/tls.key" -out "$gen/tls.crt" 2>"$gen/openssl.err" ||
+        die "openssl req a échoué : $(cat "$gen/openssl.err")"
+    chmod 600 "$gen/tls.key" "$gen/tls.crt"
+    mv "$gen/tls.crt" "$crt"
+    mv "$gen/tls.key" "$key"
     cp "$crt" "$SEALING_CERT"
     chmod 644 "$SEALING_CERT"
     reseal=1
 elif [[ ! -f "$SEALING_CERT" ]]; then
     cp "$crt" "$SEALING_CERT"
     chmod 644 "$SEALING_CERT"
-elif [[ "$(pubkey_fingerprint "$crt")" != "$(pubkey_fingerprint "$SEALING_CERT")" ]]; then
-    die "La clé de $SEALING_KEY_DIR ne correspond pas à bootstrap/sealing-cert.crt."
+else
+    local_fp="$(pubkey_fingerprint "$crt")"
+    repo_fp="$(pubkey_fingerprint "$SEALING_CERT")"
+    [[ "$local_fp" == "$repo_fp" ]] ||
+        die "La clé de $SEALING_KEY_DIR ne correspond pas à bootstrap/sealing-cert.crt. Restaurer la bonne clé, ou (fork) NEW_KEY=1 SEALING_KEY_DIR=<dossier vide> make seal-secrets."
 fi
 
 mkdir -p "$OUT_DIR"
@@ -76,6 +86,7 @@ for entry in "${SECRETS[@]}"; do
         continue
     fi
     tmp="$(mktemp "$OUT_DIR/.$name.XXXXXX")"
+    trap 'rm -f "$tmp"; if [[ -n "${gen:-}" ]]; then rm -rf "$gen"; fi' EXIT
     {
         echo "# Généré par scripts/seal-secrets.sh : Secret $name (clé $field),"
         echo "# chiffré pour la clé de bootstrap/sealing-cert.crt. Portée strict :"

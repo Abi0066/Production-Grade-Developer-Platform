@@ -5,8 +5,10 @@
 # parle à l'API Kubernetes. Les règles de l'agent et d'Ollama sont dans
 # gitops/aiops/networkpolicies.yaml.
 #
-# 10.89.0.0/24 : réseau podman des nœuds kind. Un accès par NodePort depuis
-# l'hôte arrive avec l'adresse d'un nœud comme source.
+# NodePorts : kube-proxy traduit la source d'un accès depuis l'hôte en
+# l'adresse d'un nœud. Cette adresse dépend du runtime (podman : 10.89.x.0/24,
+# docker : 172.18.0.0/16) ; on autorise donc toute adresse hors du réseau des
+# pods (10.244.0.0/16, défaut de kind) : un pod reste refusé.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -38,7 +40,8 @@ spec:
               kubernetes.io/metadata.name: argo-rollouts
         # NodePort 30093 depuis l'hôte.
         - ipBlock:
-            cidr: 10.89.0.0/24
+            cidr: 0.0.0.0/0
+            except: [10.244.0.0/16]
       ports:
         - {protocol: TCP, port: 9090}
 ---
@@ -56,7 +59,8 @@ spec:
     # NodePort 30094 depuis l'hôte.
     - from:
         - ipBlock:
-            cidr: 10.89.0.0/24
+            cidr: 0.0.0.0/0
+            except: [10.244.0.0/16]
       ports:
         - {protocol: TCP, port: 3000}
 ---

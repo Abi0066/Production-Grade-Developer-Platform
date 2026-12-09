@@ -78,6 +78,8 @@ Les Secrets sont chiffrés dans Git pour une seule clé, gardée hors du dépôt
 `~/.config/production-grade-platform/sealed-secrets/`. Sans elle, `make up` s'arrête et
 dit quoi faire : restaurer sa sauvegarde, ou (pour un fork) créer une nouvelle clé avec
 `make seal-secrets`, committer, pousser, puis viser sa branche avec `GITOPS_REVISION`.
+La clé privée n'a pas de phrase de passe : sauvegarder ce dossier chiffré (coffre de mots
+de passe, archive `gpg -c`).
 
 Au premier démarrage, Ollama télécharge son modèle : compter jusqu'à 20 minutes. La
 mémoire est le risque principal ; voir « Risques et pièges connus » dans

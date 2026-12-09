@@ -68,7 +68,10 @@ load_sealing_key() {
         warn "    NEW_KEY=1 make seal-secrets   puis committer et pousser"
         die "Arrêt : sans cette clé, les SealedSecrets de Git ne se déchiffrent pas."
     fi
-    if [[ "$(pubkey_fingerprint "$crt")" != "$(pubkey_fingerprint "$SEALING_CERT")" ]]; then
+    local local_fp repo_fp
+    local_fp="$(pubkey_fingerprint "$crt")"
+    repo_fp="$(pubkey_fingerprint "$SEALING_CERT")"
+    if [[ "$local_fp" != "$repo_fp" ]]; then
         die "La clé de $SEALING_KEY_DIR ne correspond pas à bootstrap/sealing-cert.crt."
     fi
     if k -n kube-system get secret sealed-secrets-key-platform >/dev/null 2>&1; then

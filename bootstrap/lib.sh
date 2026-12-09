@@ -59,8 +59,11 @@ SEALING_CERT="$REPO_ROOT/bootstrap/sealing-cert.crt"
 
 # Empreinte SHA-256 de la clé publique d'un certificat : compare deux
 # certificats sans rien afficher de secret.
+# Échoue (au lieu de hacher une entrée vide) si le certificat est illisible.
 pubkey_fingerprint() {
-    openssl x509 -in "$1" -noout -pubkey | openssl sha256 | awk '{ print $NF }'
+    local pub
+    pub="$(openssl x509 -in "$1" -noout -pubkey)" || die "Certificat illisible : $1"
+    printf '%s\n' "$pub" | openssl sha256 | awk '{ print $NF }'
 }
 
 # Notre image, publiée et signée sur GHCR (make build la construit pour des

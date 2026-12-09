@@ -19,6 +19,7 @@ patches:
   # Pas de rotation automatique : par défaut le contrôleur génère une nouvelle
   # clé tous les 30 jours, dans le cluster seulement. La clé reste celle que
   # bootstrap/up.sh charge depuis ~/.config (voir scripts/seal-secrets.sh).
+  # Le manifest d'origine déclare `args: []` : le remplacement n'efface rien.
   - target:
       kind: Deployment
       name: sealed-secrets-controller
