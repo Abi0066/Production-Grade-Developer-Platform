@@ -20,6 +20,10 @@ resources:
   - alertmanager/alertmanager-deployment.yaml
   - prometheus/prometheus.yaml
   - grafana/grafana.yaml
+  # Secrets chiffrés pour ce cluster (scripts/seal-secrets.sh) : le contrôleur
+  # Sealed Secrets en tire les Secrets lus par Alertmanager, Grafana et l'agent.
+  - secrets/aiops-webhook-token.yaml
+  - secrets/aiops-grafana-admin.yaml
 
 # ---------------------------------------------------------------------------
 # ConfigMaps générées depuis les fichiers sources
