@@ -12,6 +12,10 @@ kind: Kustomization
 namespace: aiops
 
 resources:
+  # Le namespace aiops vient d'ici, pas de l'application aiops : observability
+  # (vague -1) y crée les premiers pods, qui doivent déjà passer par les Pod
+  # Security Standards « restricted » portés par ses labels.
+  - namespace.yaml
   - kube-state-metrics.yaml
   - alertmanager/alertmanager-deployment.yaml
   - prometheus/prometheus.yaml
