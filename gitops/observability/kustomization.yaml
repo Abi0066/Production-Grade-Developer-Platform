@@ -21,6 +21,10 @@ resources:
   - alertmanager/alertmanager-deployment.yaml
   - prometheus/prometheus.yaml
   - grafana/grafana.yaml
+  # Phase 6 : traces (Tempo) et logs (Loki), reçus par otel-gateway.
+  - otel/otel-gateway.yaml
+  - loki/loki.yaml
+  - tempo/tempo.yaml
   # Secrets chiffrés pour ce cluster (scripts/seal-secrets.sh) : le contrôleur
   # Sealed Secrets en tire les Secrets lus par Alertmanager, Grafana et l'agent.
   - secrets/aiops-webhook-token.yaml
@@ -52,6 +56,18 @@ configMapGenerator:
   - name: prometheus-rules
     files:
       - alerts.yaml=prometheus/rules/alerts.yaml
+
+  - name: otel-gateway-config
+    files:
+      - config.yaml=otel/gateway-config.yaml
+
+  - name: loki-config
+    files:
+      - loki.yaml=loki/config.yaml
+
+  - name: tempo-config
+    files:
+      - tempo.yaml=tempo/config.yaml
 
   - name: alertmanager-config
     files:

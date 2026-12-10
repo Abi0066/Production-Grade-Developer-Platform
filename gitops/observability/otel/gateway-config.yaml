@@ -1,0 +1,42 @@
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Refuse des données plutôt que de dépasser la limite mémoire du pod.
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch: {}
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo.aiops.svc.cluster.local:4317
+    tls:
+      insecure: true
+  # Loki 3 reçoit l'OTLP en natif. Les attributs k8s.namespace.name,
+  # k8s.pod.name et k8s.container.name deviennent des labels
+  # (k8s_namespace_name, ...).
+  otlphttp/loki:
+    endpoint: http://loki.aiops.svc.cluster.local:3100/otlp
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]
