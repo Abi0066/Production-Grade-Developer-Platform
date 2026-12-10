@@ -10,11 +10,15 @@
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # Mêmes correctifs que dans app/Dockerfile : libzstd1 (CVE-2026-124851) et
-# OpenSSL (CVE-2026-107494, CVE-2026-124709), tous HIGH. On installe les
+# OpenSSL (CVE-2026-107494, CVE-2026-124709), tous HIGH, puis la glibc
+# (CVE-2026-136270, HIGH, relevée par Trivy le 2026-12-10 alors que l'image
+# de base la plus récente a encore 2.41-12+deb13u5). On installe les
 # versions corrigées pour garder le scan Trivy bloquant, sans ignorer les
 # CVE. À retirer quand l'image de base les embarque.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
+        libc6=2.41-12+deb13u6 \
+        libc-bin=2.41-12+deb13u6 \
         libzstd1=1.5.7+dfsg-1+deb13u1 \
         libssl3t64=3.5.10-1~deb13u1 \
         openssl=3.5.10-1~deb13u1 \

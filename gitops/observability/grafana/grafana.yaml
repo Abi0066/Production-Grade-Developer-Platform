@@ -9,26 +9,6 @@
 # et versionnable, ce qui est exactement ce qu'on veut dans un projet
 # présenté à un recruteur.
 ---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: grafana-datasource
-  namespace: aiops
-  labels:
-    app.kubernetes.io/name: grafana
-data:
-  datasources.yaml: |
-    # Source de données Prometheus, provisionnée automatiquement.
-    apiVersion: 1
-    datasources:
-      - name: Prometheus
-        type: prometheus
-        access: proxy
-        # URL interne du Service Prometheus dans le cluster.
-        url: http://prometheus.aiops.svc.cluster.local:9090
-        isDefault: true
-        editable: false
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:

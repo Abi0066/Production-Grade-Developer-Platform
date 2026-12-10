@@ -58,6 +58,13 @@ from .collector import (
     summarize_pod_status,
 )
 from .canary import collect_canary, diagnose_canary, format_canary_constraint
+from .telemetry import (
+    choose_citation,
+    collect_error_traces,
+    collect_pod_logs_from_loki,
+    format_citation_for_prompt,
+    format_traces_for_prompt,
+)
 from .diagnosis import diagnose, format_verdict_for_prompt
 from .llm import call_ollama, check_ollama_health
 from .models import Alert, AlertGroup
@@ -83,6 +90,17 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://ollama.aiops.svc.cluster.local
 
 # L'adresse de Prometheus. Idem : nom DNS interne du Service.
 PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://prometheus.aiops.svc.cluster.local:9090")
+
+# Phase 6 : logs (Loki) et traces (Tempo). GRAFANA_URL sert seulement à
+# construire les liens du rapport : c'est l'adresse vue depuis l'hôte.
+LOKI_URL = os.environ.get("LOKI_URL", "http://loki.aiops.svc.cluster.local:3100")
+TEMPO_URL = os.environ.get("TEMPO_URL", "http://tempo.aiops.svc.cluster.local:3200")
+GRAFANA_URL = os.environ.get("GRAFANA_URL", "http://localhost:30094")
+
+# Alertes sur des requêtes en échec : l'agent y joint les traces en erreur
+# du service (Tempo) et le log d'accès de la première (Loki). Le service
+# vient du label `component` de l'alerte, ou `rollout` pour un canary.
+ERROR_TRACE_ALERTS = {"OrdersApiHighErrorRate", "OrdersApiRolloutAborted"}
 
 # Le modèle utilisé. Doit correspondre à un modèle téléchargé dans Ollama.
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:14b")
@@ -160,6 +178,8 @@ async def lifespan(_app: FastAPI):
     log.info("Démarrage de l'agent IA")
     log.info("  Ollama     : %s (modèle : %s)", OLLAMA_URL, OLLAMA_MODEL)
     log.info("  Prometheus : %s", PROMETHEUS_URL)
+    log.info("  Loki       : %s", LOKI_URL)
+    log.info("  Tempo      : %s", TEMPO_URL)
     log.info("  Namespace  : %s", WATCHED_NAMESPACE)
     log.info("  Auto-guérison : %s", AUTOHEAL.describe())
 
@@ -629,7 +649,21 @@ async def analyze_one_alert(alert: Alert) -> None:
                 http_client, PROMETHEUS_URL, namespace, evidence, evidence.pod_name
             )
         )
+        if evidence.pod_name:
+            collections.append(
+                collect_pod_logs_from_loki(
+                    http_client, LOKI_URL, namespace, evidence.pod_name, evidence
+                )
+            )
+        service = _error_trace_service(alert)
+        if service:
+            collections.append(
+                collect_error_traces(
+                    http_client, TEMPO_URL, LOKI_URL, GRAFANA_URL, service, evidence
+                )
+            )
     await asyncio.gather(*collections)
+    evidence.loki_citation = choose_citation(evidence)
 
     # --- 3. Verdict déterministe -------------------------------------
     # Le code tranche la cause à partir des champs structurés (raison
@@ -656,6 +690,11 @@ async def analyze_one_alert(alert: Alert) -> None:
     if action is not None:
         log.info("Auto-guérison : %s", json.dumps(action, ensure_ascii=False))
         verdict_block += "\n\n" + format_remediation_for_prompt(action)
+
+    # La ligne de log à citer est choisie par le code (module `telemetry`).
+    citation_block = format_citation_for_prompt(evidence.loki_citation)
+    if citation_block:
+        verdict_block += "\n\n" + citation_block
 
     # --- 5. Diagnostic rédigé par le LLM ------------------------------
     context = evidence.to_prompt_context()
@@ -724,6 +763,9 @@ async def analyze_one_alert(alert: Alert) -> None:
                 # bloquée par un garde-fou) : null si le verdict n'en appelle
                 # aucune.
                 "remediation": action,
+                "loki_citation": evidence.loki_citation,
+                "citation_in_analysis": _cited(evidence.loki_citation, result),
+                "error_traces": evidence.error_traces,
                 "analysis": result.get("analysis"),
                 "llm_ok": result.get("ok"),
                 "llm_error": result.get("error"),
@@ -733,6 +775,23 @@ async def analyze_one_alert(alert: Alert) -> None:
             ensure_ascii=False,
         ),
     )
+
+
+def _cited(citation, result) -> bool | None:
+    """Le texte du LLM reprend-il la ligne citée ? Vérifié par le code : la
+    preuve est dans `loki_citation` quoi que le modèle écrive."""
+    if not citation or not result.get("analysis"):
+        return None
+    # Une ligne coupée se cite aussi sans sa marque de coupure.
+    return citation["line"].removesuffix(" [...]") in result["analysis"]
+
+
+def _error_trace_service(alert: Alert) -> str:
+    """Service dont on cherche les traces en erreur, ou "" si l'alerte n'en
+    appelle pas."""
+    if alert.alertname not in ERROR_TRACE_ALERTS:
+        return ""
+    return alert.labels.get("component") or alert.labels.get("rollout") or ""
 
 
 async def analyze_canary_alert(alert: Alert, started: datetime) -> None:
@@ -748,9 +807,31 @@ async def analyze_canary_alert(alert: Alert, started: datetime) -> None:
     ctx = await collect_canary(custom_objects, namespace, rollout)
     verdict = diagnose_canary(ctx)
     verdict_block = format_verdict_for_prompt(verdict) + "\n\n" + format_canary_constraint(ctx)
+
+    # Les requêtes que le canary a fait échouer : traces (Tempo) et log
+    # d'accès (Loki). Le verdict reste celui de l'AnalysisRun.
+    telemetry = Evidence()
+    service = _error_trace_service(alert)
+    if http_client is not None and service:
+        # Seules les requêtes du canary : sa version, pas celle du stable.
+        await collect_error_traces(
+            http_client,
+            TEMPO_URL,
+            LOKI_URL,
+            GRAFANA_URL,
+            service,
+            telemetry,
+            version=ctx.canary_version or "",
+        )
+    telemetry.loki_citation = choose_citation(telemetry)
+    citation_block = format_citation_for_prompt(telemetry.loki_citation)
+    if citation_block:
+        verdict_block += "\n\n" + citation_block
     log.info("Verdict déterministe (canary) :\n%s", verdict_block)
 
     context = f"ALERTE : {alert.alertname}\nSEVERITE : {alert.severity}\n" + ctx.to_prompt_context()
+    if telemetry.error_traces:
+        context += "\n\n" + format_traces_for_prompt(telemetry.error_traces)
     log.info("Preuves collectées (%d caractères) :\n%s", len(context), context)
 
     result = {"ok": False, "analysis": None, "error": "LLM non appelé"}
@@ -814,11 +895,14 @@ async def analyze_canary_alert(alert: Alert, started: datetime) -> None:
                     "status": "none",
                     "reason": "Argo Rollouts a déjà retiré le canary ; correction dans Git.",
                 },
+                "loki_citation": telemetry.loki_citation,
+                "citation_in_analysis": _cited(telemetry.loki_citation, result),
+                "error_traces": telemetry.error_traces,
                 "analysis": result.get("analysis"),
                 "llm_ok": result.get("ok"),
                 "llm_error": result.get("error"),
                 "duration_s": round(elapsed, 2),
-                "collection_errors": ctx.errors,
+                "collection_errors": ctx.errors + telemetry.errors,
             },
             ensure_ascii=False,
         ),

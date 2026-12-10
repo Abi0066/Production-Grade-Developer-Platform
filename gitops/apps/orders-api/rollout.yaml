@@ -30,6 +30,31 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+      # Phase 6 : traces OpenTelemetry sans toucher au code d'orders-api (son
+      # dépôt reste en lecture seule). Cet init container copie
+      # l'auto-instrumentation Node.js officielle (celle qu'injecte
+      # l'OpenTelemetry Operator v0.165.0) dans un volume ; NODE_OPTIONS la
+      # charge avant src/app.js. Elle reprend le traceparent posé par Envoy :
+      # une requête n'a qu'une trace, de la passerelle à Express.
+      initContainers:
+        - name: otel-autoinstrumentation
+          image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-nodejs:0.83.1-2
+          command: ["cp", "-r", "/autoinstrumentation/.", "/otel-auto-instrumentation-nodejs"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: otel-autoinstrumentation
+              mountPath: /otel-auto-instrumentation-nodejs
       containers:
         - name: orders-api
           # Tag immuable sha-<commit> publié et signé (cosign, sans clé) par la
@@ -54,6 +79,40 @@ spec:
             # variable : un environnement réel ne la mettrait pas.
             - name: CHAOS_ENABLED
               value: "true"
+            # --- OpenTelemetry (phase 6) : traces seulement ; les métriques
+            # restent celles de prom-client, scrapées par Prometheus.
+            - name: NODE_OPTIONS
+              value: "--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js"
+            - name: OTEL_SERVICE_NAME
+              value: "orders-api"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-gateway.aiops.svc.cluster.local:4318"
+            - name: OTEL_TRACES_EXPORTER
+              value: "otlp"
+            # Tracer seulement ce qu'Envoy a choisi de tracer (une requête
+            # sur dix). Sans parent (sondes du kubelet, scrapes de
+            # Prometheus), aucune trace : ce serait du bruit dans Tempo.
+            - name: OTEL_TRACES_SAMPLER
+              value: "parentbased_always_off"
+            - name: OTEL_METRICS_EXPORTER
+              value: "none"
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+            # Les appels système de fichiers et DNS n'apportent rien au
+            # diagnostic et multiplient les spans.
+            - name: OTEL_NODE_DISABLED_INSTRUMENTATIONS
+              value: "fs,dns,net"
+            # Pas de détecteur de cloud (GCP, AWS...) : il interroge un service
+            # de métadonnées qui n'existe pas ici (et que la NetworkPolicy
+            # bloque), puis écrit un avertissement à chaque démarrage.
+            - name: OTEL_NODE_RESOURCE_DETECTORS
+              value: "env,host,os"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "service.version=$(APP_VERSION),k8s.namespace.name=orders,k8s.pod.name=$(POD_NAME)"
           readinessProbe:
             httpGet:
               path: /ready
@@ -67,13 +126,16 @@ spec:
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
+          # L'auto-instrumentation ajoute quelques dizaines de Mio : 192 Mi
+          # au lieu de 128. La démo de fuite mémoire (demo-oom) atteint la
+          # limite de la même façon, un peu plus tard.
           resources:
             requests:
               cpu: 50m
-              memory: 64Mi
+              memory: 96Mi
             limits:
               cpu: 250m
-              memory: 128Mi
+              memory: 192Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -82,9 +144,15 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: otel-autoinstrumentation
+              mountPath: /otel-auto-instrumentation-nodejs
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: otel-autoinstrumentation
+          emptyDir:
+            sizeLimit: 200Mi
   strategy:
     canary:
       # Rollouts owns the selectors of these two services; the Gateway API

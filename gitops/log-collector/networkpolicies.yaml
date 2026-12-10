@@ -1,0 +1,39 @@
+# Le collecteur n'accepte aucune connexion et ne parle qu'au DNS et à
+# otel-gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-node-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: otel-node
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aiops
+          podSelector:
+            matchLabels:
+              app: otel-gateway
+      ports:
+        - {protocol: TCP, port: 4317}

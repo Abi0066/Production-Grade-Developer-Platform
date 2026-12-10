@@ -99,3 +99,84 @@ spec:
               app: prometheus
       ports:
         - {protocol: TCP, port: 8080}
+---
+# Phase 6 : otel-gateway reçoit les traces d'Envoy (gRPC) et d'orders-api
+# (HTTP), et les logs du collecteur des nœuds (gRPC).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-gateway-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: otel-gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: proxy
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: otel-agent
+          podSelector:
+            matchLabels:
+              app: otel-node
+      ports:
+        - {protocol: TCP, port: 4317}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: orders
+          podSelector:
+            matchLabels:
+              app: orders-api
+      ports:
+        - {protocol: TCP, port: 4318}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: loki
+  policyTypes: [Ingress]
+  ingress:
+    # Écriture par otel-gateway ; lecture par Grafana et l'agent.
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [otel-gateway, grafana, aiops-agent]}
+      ports:
+        - {protocol: TCP, port: 3100}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tempo-ingress
+  namespace: aiops
+spec:
+  podSelector:
+    matchLabels:
+      app: tempo
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: otel-gateway
+      ports:
+        - {protocol: TCP, port: 4317}
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [grafana, aiops-agent]}
+      ports:
+        - {protocol: TCP, port: 3200}

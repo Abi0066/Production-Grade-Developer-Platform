@@ -1,0 +1,179 @@
+# Phase 6 (1/2) — traces et logs : Envoy -> orders-api dans Tempo, logs des pods dans Loki, liés dans Grafana
+# Capturé le 2026-12-10 UTC sur Fedora, Podman sans root, kind, avec ./scripts/evidence-06a.sh.
+# Cluster recréé depuis zéro (make down && make up GITOPS_REVISION=phase-6-observability) puis
+# suivi de la branche ; nœuds kind redémarrés après un redémarrage de la machine avant la capture.
+# Mot de passe Grafana lu dans le Secret, jamais affiché.
+#
+# Résumé :
+#   - Loki, Tempo et otel-gateway tournent dans aiops (restricted) ; versions en section 1.
+#     Le collecteur des nœuds tourne dans otel-agent, seule exception (hostPath -> privileged, audit restricted).
+#   - orders-api est tracé sans changer son image : init container d'auto-instrumentation Node.js
+#     (67,6 Mo copiés dans un emptyDir), échantillonnage décidé par Envoy (parentbased_always_off).
+#   - Une trace récente va du proxy Envoy (ingress, router) aux spans Express d'un pod orders-api actuel.
+#   - Le log d'accès d'Envoy de cette requête se retrouve dans Loki par son trace_id, avec la requête
+#     même qu'utilise le bouton « Logs for this span » de Grafana ; dans l'autre sens, un champ dérivé
+#     ouvre la trace depuis la ligne de log.
+#   - Un pod supprimé garde ses logs dans Loki, alors que kubectl logs ne le trouve plus. Seule sa
+#     dernière ligne y figure : il a démarré au redémarrage des nœuds, pendant que le collecteur
+#     redémarrait aussi, et le collecteur reprend à la fin des fichiers (start_at: end, limite
+#     documentée dans gitops/log-collector/config.yaml).
+#   - Un pod hors des flux autorisés ne joint ni Loki, ni Tempo, ni otel-gateway.
+#   - Reste pour la 2/2 (après publication de l'image signée de l'agent) : depuis l'alerte d'un canary
+#     en échec, la trace d'une requête en erreur, ses logs, et l'analyse de l'agent qui cite Loki.
+
+## 1. Plateforme
+$ git log --oneline -1
+d9af20b fix(agent): fence every Loki line in the prompt
+
+$ kubectl --context kind-platform -n argocd get applications.argoproj.io
+NAME               SYNC STATUS   HEALTH STATUS
+aiops              Synced        Healthy
+argo-rollouts      Synced        Healthy
+envoy-gateway      Synced        Healthy
+gateway            Synced        Healthy
+kyverno            Synced        Healthy
+kyverno-policies   Synced        Healthy
+log-collector      Synced        Healthy
+observability      Synced        Healthy
+orders-api         Synced        Healthy
+root               Synced        Healthy
+sealed-secrets     Synced        Healthy
+
+$ kubectl --context kind-platform -n aiops get pods -l 'app in (loki,tempo,otel-gateway,grafana)' -o wide | cut -c1-110
+NAME                            READY   STATUS    RESTARTS        AGE     IP            NODE               NOM
+grafana-6f7cd4b569-p75ts        1/1     Running   1 (2m54s ago)   3h27m   10.244.1.10   platform-worker    <no
+loki-8654cbfc79-xbxkn           1/1     Running   1 (2m54s ago)   3h27m   10.244.2.10   platform-worker2   <no
+otel-gateway-7fbc45488c-x72x7   1/1     Running   1 (2m54s ago)   3h27m   10.244.2.8    platform-worker2   <no
+tempo-6fbbb9b7c6-6wszg          1/1     Running   1 (2m54s ago)   3h27m   10.244.1.11   platform-worker    <no
+
+$ kubectl --context kind-platform -n otel-agent get pods -o wide | cut -c1-110
+NAME              READY   STATUS    RESTARTS        AGE     IP            NODE               NOMINATED NODE   
+otel-node-8t8rb   1/1     Running   1 (2m54s ago)   3h26m   10.244.2.12   platform-worker2   <none>           
+otel-node-msb4h   1/1     Running   1 (2m54s ago)   3h26m   10.244.1.9    platform-worker    <none>           
+
+$ kubectl --context kind-platform get ns otel-agent -L pod-security.kubernetes.io/enforce,pod-security.kubernetes.io/audit
+NAME         STATUS   AGE     ENFORCE      AUDIT
+otel-agent   Active   3h26m   privileged   restricted
+
+$ versions : Loki et Tempo (buildinfo, via Grafana), image du collecteur
+{"version":"3.7.11","revision":"56f8c86a","branch":"release-3.7.x","buildUser":"root@buildkitsandbox","buildDate":"2026-11-27T13:38:50Z","goVersion":""}
+
+{"version":"v3.1.1","revision":"9db7df79d","branch":"HEAD","buildUser":"","buildDate":"","goVersion":"go1.27.3"}
+
+$ kubectl --context kind-platform -n aiops get deploy otel-gateway -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+docker.io/otel/opentelemetry-collector-k8s:0.166.0
+
+
+## 2. orders-api instrumenté sans changer son image
+$ kubectl --context kind-platform -n orders get pod orders-api-7c874bdb65-82z5h -o jsonpath='{.spec.initContainers[0].image}{"\n"}{.spec.containers[0].image}{"\n"}'
+ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-nodejs:0.83.1-2
+ghcr.io/abi0066/orders-api:sha-367b5000307eed29f9fd84e5b71604f16e62ce90@sha256:050fa8de1e8021a64e23491b78c1a6cfde79bd2d2401a0196cab9552adc69a2d
+
+$ kubectl --context kind-platform -n orders exec orders-api-7c874bdb65-82z5h -c orders-api -- du -sh /otel-auto-instrumentation-nodejs
+67.6M	/otel-auto-instrumentation-nodejs
+
+$ kubectl --context kind-platform -n orders get pod orders-api-7c874bdb65-82z5h -o jsonpath='{range .spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep -E '^(NODE_OPTIONS|OTEL_)'
+NODE_OPTIONS=--require /otel-auto-instrumentation-nodejs/autoinstrumentation.js
+OTEL_SERVICE_NAME=orders-api
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-gateway.aiops.svc.cluster.local:4318
+OTEL_TRACES_EXPORTER=otlp
+OTEL_TRACES_SAMPLER=parentbased_always_off
+OTEL_METRICS_EXPORTER=none
+OTEL_LOGS_EXPORTER=none
+OTEL_NODE_DISABLED_INSTRUMENTATIONS=fs,dns,net
+OTEL_NODE_RESOURCE_DETECTORS=env,host,os
+OTEL_RESOURCE_ATTRIBUTES=service.version=$(APP_VERSION),k8s.namespace.name=orders,k8s.pod.name=$(POD_NAME)
+
+
+## 3. Une trace traverse Envoy puis orders-api (Tempo)
+pods orders-api actuels :
+pod/orders-api-7c874bdb65-82z5h
+pod/orders-api-7c874bdb65-gd4f6
+pod/orders-api-7c874bdb65-j49dw
+pod/orders-api-7c874bdb65-smrbn
+pod/orders-api-7c874bdb65-tvjnv
+trace la plus récente des 5 dernières minutes : eca34f921aa4f2cb2e2dc183f97da199
+
+$ curl Grafana -> Tempo /api/traces/eca34f921aa4f2cb2e2dc183f97da199 (services et spans)
+envoy-gateway   version=-   pod=-                                span=router httproute/orders/orders-api/rule/0 egress
+envoy-gateway   version=-   pod=-                                span=ingress
+orders-api      version=v2  pod=orders-api-7c874bdb65-smrbn      span=middleware - query
+orders-api      version=v2  pod=orders-api-7c874bdb65-smrbn      span=middleware - expressInit
+orders-api      version=v2  pod=orders-api-7c874bdb65-smrbn      span=middleware - <anonymous>
+orders-api      version=v2  pod=orders-api-7c874bdb65-smrbn      span=middleware - jsonParser
+orders-api      version=v2  pod=orders-api-7c874bdb65-smrbn      span=middleware - <anonymous>
+orders-api      version=v2  pod=orders-api-7c874bdb65-smrbn      span=request handler - /api/orders
+orders-api      version=v2  pod=orders-api-7c874bdb65-smrbn      span=GET /api/orders
+
+
+## 4. Le log d'accès de cette requête, retrouvé dans Loki par son trace_id
+$ LogQL {k8s_namespace_name=~"envoy-gateway-system|orders"} |= "eca34f921aa4f2cb2e2dc183f97da199" (requête du bouton « Logs for this span » de Grafana)
+envoy-envoy-gateway-system-platform-f2076d6c-7f8fb9784d-jn5c2 envoy | {"duration_ms":1,"method":"GET","path":"/api/orders","route":"httproute/orders/orders-api/rule/0/match/0/orders_local","start_time":"2026-12-10T10:54:35.875Z","status":200,"trace_id":"eca34f921aa4f2cb2e2dc183f97da199","upstream":"10.244.2.18:3000"}
+1 ligne(s)
+
+
+## 5. Sources de données Grafana : Loki -> Tempo (derivedFields), Tempo -> Loki (tracesToLogsV2)
+$ GET /api/datasources/uid/loki
+Loki http://loki.aiops.svc.cluster.local:3100
+{
+ "derivedFields": [
+  {
+   "datasourceUid": "tempo",
+   "matcherRegex": "\"trace_id\":\"([0-9a-f]{32})\"",
+   "name": "TraceID",
+   "url": "${__value.raw}"
+  }
+ ]
+}
+
+$ GET /api/datasources/uid/tempo
+Tempo http://tempo.aiops.svc.cluster.local:3200
+{
+ "tracesToLogsV2": {
+  "customQuery": true,
+  "datasourceUid": "loki",
+  "query": "{k8s_namespace_name=~\"envoy-gateway-system|orders\"} |= \"${__trace.traceId}\"",
+  "spanEndTimeShift": "5m",
+  "spanStartTimeShift": "-5m"
+ }
+}
+
+
+## 6. Les logs survivent à la suppression du pod
+pod supprimé : orders-api-7c874bdb65-tvjnv
+$ kubectl --context kind-platform -n orders delete pod orders-api-7c874bdb65-tvjnv --wait=true
+pod "orders-api-7c874bdb65-tvjnv" deleted from orders namespace
+
+$ kubectl --context kind-platform -n orders logs orders-api-7c874bdb65-tvjnv 2>&1 | head -1
+error: error from server (NotFound): pods "orders-api-7c874bdb65-tvjnv" not found in namespace "orders"
+
+$ LogQL {k8s_namespace_name="orders", k8s_pod_name="orders-api-7c874bdb65-tvjnv"} (après suppression)
+orders-api-7c874bdb65-tvjnv orders-api | received SIGTERM, draining connections
+1 ligne(s)
+
+
+## 7. Flux interdits : un pod de default ne joint ni Loki, ni Tempo, ni otel-gateway
+$ kubectl --context kind-platform -n default exec np-probe -- wget -q -T 5 -O /dev/null http://loki.aiops.svc.cluster.local:3100/ready && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+$ kubectl --context kind-platform -n default exec np-probe -- wget -q -T 5 -O /dev/null http://tempo.aiops.svc.cluster.local:3200/ready && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+$ kubectl --context kind-platform -n default exec np-probe -- wget -q -T 5 -O /dev/null http://otel-gateway.aiops.svc.cluster.local:4318/ && echo JOINT || echo BLOQUÉ
+wget: download timed out
+command terminated with exit code 1
+BLOQUÉ
+
+
+## 8. Mémoire
+$ kubectl --context kind-platform top pods -n aiops --no-headers 2>/dev/null | grep -E 'loki|tempo|otel' || echo 'metrics-server absent : pas de kubectl top'
+metrics-server absent : pas de kubectl top
+
+$ free -m | sed -n 1,2p
+               total        used        free      shared  buff/cache   available
+Mem:           31657       12319        5267         600       15126       19338
+

@@ -42,7 +42,7 @@ intervention manuelle.
 
 ## Statut
 
-Les phases 0 à 5 de [PLAN.md](PLAN.md) sont livrées. Chaque phase se termine par une preuve brute (sorties de commandes) rangée dans
+Les phases 0 à 5 de [PLAN.md](PLAN.md) sont livrées ; la phase 6 (observabilité) est en cours. Chaque phase se termine par une preuve brute (sorties de commandes) rangée dans
 [`docs/evidence/`](docs/evidence/).
 
 | Phase | Ce qui fonctionne | Preuve |
@@ -54,8 +54,9 @@ Les phases 0 à 5 de [PLAN.md](PLAN.md) sont livrées. Chaque phase se termine p
 | 3. Gateway API | Envoy Gateway remplace ingress-nginx ; Argo Rollouts règle les poids du canary par une HTTPRoute ; promotion de v2 et retour arrière de v3 rejoués | [03-gateway-api.txt](docs/evidence/03-gateway-api.txt) |
 | 4. Le canary et l'agent | L'alerte `OrdersApiRolloutAborted` déclenche l'agent, qui explique un canary annulé : métrique, valeur mesurée, seuil et commit | [04-canary-agent.txt](docs/evidence/04-canary-agent.txt) |
 | 5. Sécurité | Images de l'agent signées (cosign sans clé) et refusées par Kyverno sans signature ; Pod Security Standards « restricted » sur `aiops` et `orders` ; Secrets scellés dans Git (Sealed Secrets) ; NetworkPolicy en refus par défaut, appliquées par kindnet | [05a-signed-images.txt](docs/evidence/05a-signed-images.txt), [05b-pod-security-network.txt](docs/evidence/05b-pod-security-network.txt) |
+| 6. Observabilité (en cours) | orders-api tracé sans changer son image (OpenTelemetry) ; traces dans Tempo, logs des pods dans Loki (gardés après suppression du pod), liés dans Grafana. À venir : l'agent cite une ligne de Loki et la trace d'une requête en erreur | [06a-telemetry-pipeline.txt](docs/evidence/06a-telemetry-pipeline.txt) |
 
-Restent les phases 6 à 9 : observabilité (OpenTelemetry, Loki, Tempo), zero downtime
+Restent la fin de la phase 6, puis les phases 7 à 9 : zero downtime
 prouvé par k6, Terraform vérifié en CI, puis la vitrine. Ce README sera alors réécrit en
 anglais et en français, avec un schéma et une démo.
 

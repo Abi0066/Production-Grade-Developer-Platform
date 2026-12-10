@@ -247,6 +247,7 @@ def test_canary_alert_end_to_end_logs_the_verdict(monkeypatch, caplog):
 
     from app.models import Alert
     from tests.test_canary import REVISION, FakeCustomObjects
+    from tests.test_telemetry import NOW, TRACE, FakeHTTP, _loki_payload
 
     prompts = {}
 
@@ -255,7 +256,22 @@ def test_canary_alert_end_to_end_logs_the_verdict(monkeypatch, caplog):
         return {"ok": True, "analysis": "texte du LLM", "error": None, "duration_s": 1.0}
 
     monkeypatch.setattr(main, "custom_objects", FakeCustomObjects())
-    monkeypatch.setattr(main, "http_client", object())
+    # Tempo trouve une requête en erreur ; Loki a son log d'accès Envoy.
+    access_log = '{"status":500,"trace_id":"%s"}' % TRACE
+    tempo = {
+        "traces": [
+            {
+                "traceID": TRACE,
+                "rootServiceName": "envoy-gateway",
+                "rootTraceName": "ingress",
+                "startTimeUnixNano": str(int(NOW * 1e9)),
+                "durationMs": 2,
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        main, "http_client", FakeHTTP(loki=_loki_payload(access_log, pod="envoy-1"), tempo=tempo)
+    )
     monkeypatch.setattr(main, "call_ollama", fake_ollama)
     alert = Alert(
         labels={
@@ -279,3 +295,8 @@ def test_canary_alert_end_to_end_logs_the_verdict(monkeypatch, caplog):
     assert failed[0]["name"] == "success-rate" and failed[0]["threshold"] == 0.95
     # Le LLM reçoit le verdict chiffré et la contrainte de citer le commit.
     assert "95.0 %" in prompts["verdict"] and "4f3c2b1" in prompts["verdict"]
+    # Phase 6 : la trace en erreur et la ligne de Loki, choisies par le code.
+    assert result["error_traces"][0]["trace_id"] == TRACE
+    assert result["loki_citation"]["source"] == "loki"
+    assert result["loki_citation"]["line"] == access_log
+    assert access_log in prompts["verdict"] and TRACE in prompts["context"]

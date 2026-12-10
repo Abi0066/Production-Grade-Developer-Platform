@@ -1,0 +1,29 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: log-collector
+  namespace: argocd
+  annotations:
+    # Après observability (vague -1), qui fournit otel-gateway et Loki.
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Abi0066/Production-Grade-Developer-Platform
+    targetRevision: main
+    path: gitops/log-collector
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: otel-agent
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

@@ -19,3 +19,4 @@ resources:
   - observability.yaml
   - aiops.yaml
   - orders-api.yaml
+  - log-collector.yaml

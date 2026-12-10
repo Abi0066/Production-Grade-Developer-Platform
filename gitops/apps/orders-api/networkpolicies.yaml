@@ -5,8 +5,9 @@
 #   - le DNS du cluster, pour tous les pods ;
 #   - orders-api <- proxy Envoy (trafic utilisateur) et <- Prometheus (métriques) ;
 #   - loadgen -> proxy Envoy (il passe par la passerelle, comme un client).
-# orders-api n'ouvre aucune connexion sortante : un pod compromis ne joint ni
-# l'API Kubernetes, ni Internet, ni les autres namespaces.
+# orders-api n'ouvre qu'une connexion sortante, vers otel-gateway (traces) :
+# un pod compromis ne joint ni l'API Kubernetes, ni Internet, ni les autres
+# services.
 # Les sondes du kubelet viennent du nœud et ne sont pas filtrées par kindnet.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -90,3 +91,25 @@ spec:
               app.kubernetes.io/component: proxy
       ports:
         - {protocol: TCP, port: 10080}
+---
+# Phase 6 : orders-api envoie ses traces à otel-gateway (OTLP/HTTP).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: orders-api-egress
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels:
+      app: orders-api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aiops
+          podSelector:
+            matchLabels:
+              app: otel-gateway
+      ports:
+        - {protocol: TCP, port: 4318}

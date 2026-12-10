@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-node
+  labels:
+    app: otel-node
+spec:
+  selector:
+    matchLabels:
+      app: otel-node
+  template:
+    metadata:
+      labels:
+        app: otel-node
+    spec:
+      # Aucun accès à l'API Kubernetes : le namespace, le pod et le conteneur
+      # se lisent dans le chemin du fichier de log.
+      automountServiceAccountToken: false
+      securityContext:
+        # Les fichiers de /var/log/pods appartiennent à root (0640). root sans
+        # aucune capacité peut les lire, et rien d'autre.
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: otelcol
+          image: docker.io/otel/opentelemetry-collector-k8s:0.166.0
+          args:
+            - --config=/etc/otelcol/config.yaml
+          ports:
+            - name: health
+              containerPort: 13133
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 20m
+              memory: 48Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otelcol
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: otel-node-config
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+            type: Directory

@@ -21,6 +21,10 @@ resources:
   - alertmanager/alertmanager-deployment.yaml
   - prometheus/prometheus.yaml
   - grafana/grafana.yaml
+  # Phase 6 : traces (Tempo) et logs (Loki), reçus par otel-gateway.
+  - otel/otel-gateway.yaml
+  - loki/loki.yaml
+  - tempo/tempo.yaml
   # Secrets chiffrés pour ce cluster (scripts/seal-secrets.sh) : le contrôleur
   # Sealed Secrets en tire les Secrets lus par Alertmanager, Grafana et l'agent.
   - secrets/aiops-webhook-token.yaml
@@ -53,9 +57,30 @@ configMapGenerator:
     files:
       - alerts.yaml=prometheus/rules/alerts.yaml
 
+  - name: otel-gateway-config
+    files:
+      - config.yaml=otel/gateway-config.yaml
+
+  - name: loki-config
+    files:
+      - loki.yaml=loki/config.yaml
+
+  - name: tempo-config
+    files:
+      - tempo.yaml=tempo/config.yaml
+
   - name: alertmanager-config
     files:
       - alertmanager.yml=alertmanager/alertmanager.yaml
+
+  # Généré (nom suffixé par un hash) : modifier une source de données
+  # relance Grafana, qui ne relit son provisionnement qu'au démarrage.
+  - name: grafana-datasource
+    files:
+      - datasources.yaml=grafana/datasources.yaml
+    options:
+      labels:
+        app.kubernetes.io/name: grafana
 
   # Deux fichiers dans la même ConfigMap : le provider (où Grafana cherche
   # les dashboards) et le dashboard lui-même. Le JSON reste un .json, que
