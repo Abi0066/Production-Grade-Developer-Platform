@@ -252,7 +252,7 @@ async def collect_pod_logs_from_loki(
         errors = await query_loki(
             http_client,
             loki_url,
-            f'{selector} |~ "(?i)({_ERROR_WORDS}|\\"status\\":5[0-9][0-9])"',
+            f'{selector} |~ "(?i)({_ERROR_WORDS}|\\"status\\":\\"?5[0-9][0-9])"',
             limit=MAX_ERROR_LINES,
         )
     except Exception as exc:  # noqa: BLE001
@@ -321,7 +321,12 @@ def format_traces_for_prompt(traces: List[Dict[str, Any]]) -> str:
 
 def choose_citation(evidence) -> Optional[Dict[str, str]]:
     """La ligne citée : celle de la requête en erreur si elle existe, sinon
-    celle du pod. Décidé après la collecte, quel que soit l'ordre d'arrivée."""
+    celle du pod. Décidé après la collecte, quel que soit l'ordre d'arrivée.
+
+    Seules les alertes de taux d'erreur et de canary retiré cherchent des
+    traces (ERROR_TRACE_ALERTS dans main.py) : pour elles, la requête en
+    erreur est la preuve. Une alerte de pod (crash, OOM) n'a que la ligne
+    de son pod."""
     return evidence.trace_citation or evidence.pod_citation
 
 
@@ -344,7 +349,20 @@ def format_citation_for_prompt(citation: Optional[Dict[str, str]]) -> str:
     )
 
 
+def neutralize_line(line: str) -> str:
+    """Une ligne de log ne peut ni changer de ligne ni fermer le bloc de
+    données qui l'entoure dans le prompt : retours à la ligne et balises
+    sont remplacés."""
+    return (
+        line.replace("\r", " ")
+        .replace("\n", " ")
+        .replace("<<<", "< < <")
+        .replace(">>>", "> > >")
+    )
+
+
 def truncate_line(line: str) -> str:
+    line = neutralize_line(line)
     if len(line) <= MAX_CITATION_CHARS:
         return line
     return line[:MAX_CITATION_CHARS] + " [...]"

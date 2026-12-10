@@ -782,7 +782,8 @@ def _cited(citation, result) -> bool | None:
     preuve est dans `loki_citation` quoi que le modèle écrive."""
     if not citation or not result.get("analysis"):
         return None
-    return citation["line"] in result["analysis"]
+    # Une ligne coupée se cite aussi sans sa marque de coupure.
+    return citation["line"].removesuffix(" [...]") in result["analysis"]
 
 
 def _error_trace_service(alert: Alert) -> str:
