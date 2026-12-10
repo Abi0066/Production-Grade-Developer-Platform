@@ -102,6 +102,11 @@ spec:
             # diagnostic et multiplient les spans.
             - name: OTEL_NODE_DISABLED_INSTRUMENTATIONS
               value: "fs,dns,net"
+            # Pas de détecteur de cloud (GCP, AWS...) : il interroge un service
+            # de métadonnées qui n'existe pas ici (et que la NetworkPolicy
+            # bloque), puis écrit un avertissement à chaque démarrage.
+            - name: OTEL_NODE_RESOURCE_DETECTORS
+              value: "env,host,os"
             - name: POD_NAME
               valueFrom:
                 fieldRef:
