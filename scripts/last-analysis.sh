@@ -39,6 +39,12 @@ echo "$LINE" | sed 's/^.*ANALYSIS_RESULT //' | jq -C '{
         {status: .remediation.status, rollout: .remediation.rollout,
          from: .remediation.from, to: .remediation.to, reason: .remediation.reason}
       else null end),
+    loki_citation: (if .loki_citation then
+        {source: .loki_citation.source, pod: .loki_citation.pod,
+         timestamp: .loki_citation.timestamp, trace_id: .loki_citation.trace_id,
+         line: .loki_citation.line}
+      else null end),
+    error_traces: [(.error_traces // [])[] | {trace_id, grafana_url}],
     analysis,
     llm_ok,
     duration_s
