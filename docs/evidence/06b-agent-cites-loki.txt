@@ -1,0 +1,174 @@
+# Phase 6 (2/3) — depuis l'alerte d'un canary en échec : la trace d'une requête en erreur, ses logs, la citation de Loki
+# Capturé le 2026-12-10 de 11:02 à 11:06 UTC sur Fedora, Podman sans root, kind, avec ./scripts/evidence-06b.sh.
+# Le cluster suit la branche phase-6b-agent-loki ; l'agent tourne avec l'image signée sha-fb8e104 publiée
+# par images-release.yml au merge de la PR #24 (le pod est prêt : Kyverno a admis l'image, cf. 05a). Mot de passe Grafana lu dans le Secret, jamais affiché.
+#
+# Lecture : les lignes « HH:MM:SS  <condition> » sont écrites par le script quand la condition devient vraie.
+# Les commandes sont précédées de « $ » avec leur sortie brute.
+#
+# Résumé :
+#   - La release v3 (FAIL_RATE=100) est poussée dans Git ; l'analyse du canary la retire (success-rate 0 %).
+#   - L'alerte OrdersApiRolloutAborted passe en firing dans Prometheus ; l'agent la reçoit (son ANALYSIS_RESULT
+#     porte ce nom d'alerte et le commit de la release).
+#   - L'agent, sans aide du LLM, trouve dans Tempo trois traces en erreur (sa requête TraceQL filtre sur la
+#     version du canary et il trie par date : agent/app/telemetry.py, non visible dans cette sortie), lit dans
+#     Loki le log d'accès d'Envoy de la première (status 500, même trace_id, pod v3 en section 5), et l'enregistre
+#     comme preuve dans ANALYSIS_RESULT (loki_citation), avec le lien Grafana de chaque trace.
+#   - La trace citée va d'Envoy (500, STATUS_CODE_ERROR) au span GET /api/orders d'un pod orders-api v3.
+#   - Limite constatée : citation_in_analysis=false. Le LLM local a rédigé son explication sans reprendre la
+#     ligne, malgré la consigne. Correction dans cette PR (agent/app/telemetry.py, attach_citation) : le code
+#     ajoute la ligne au texte publié quand le modèle l'omet. Elle tournera avec la prochaine image signée,
+#     et la preuve 3/3 la montrera.
+#   - Retour à v2 dans Git : Rollout Healthy, l'alerte retombe.
+
+## 1. Plateforme et image de l'agent
+$ git log --oneline -1
+b353799 chore(images): deploy the signed agent sha-fb8e104
+
+$ kubectl --context kind-platform -n argocd get applications.argoproj.io
+NAME               SYNC STATUS   HEALTH STATUS
+aiops              Synced        Healthy
+argo-rollouts      Synced        Healthy
+envoy-gateway      Synced        Healthy
+gateway            Synced        Healthy
+kyverno            Synced        Healthy
+kyverno-policies   Synced        Healthy
+log-collector      Synced        Healthy
+observability      Synced        Healthy
+orders-api         Synced        Healthy
+root               Synced        Healthy
+sealed-secrets     Synced        Healthy
+
+$ kubectl --context kind-platform -n aiops get deploy aiops-agent -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+ghcr.io/abi0066/k8s-aiops-agent:sha-fb8e104@sha256:f14d0d3025aaf2a4a42a11635d81258facaba109130e43a5feb9db28693a8869
+
+$ kubectl --context kind-platform -n aiops get pods -l app=aiops-agent -o jsonpath='{range .items[*]}{.metadata.name} ready={.status.containerStatuses[0].ready} imageID={.status.containerStatuses[0].imageID}{"\n"}{end}'
+aiops-agent-7d8df99856-kpzng ready=true imageID=ghcr.io/abi0066/k8s-aiops-agent@sha256:f14d0d3025aaf2a4a42a11635d81258facaba109130e43a5feb9db28693a8869
+
+L'agent joint Loki et Tempo (URL par défaut de agent/app/main.py, NetworkPolicy loki-ingress et tempo-ingress) :
+$ kubectl --context kind-platform -n aiops exec deploy/aiops-agent -- python -c "import urllib.request; print('http://loki.aiops.svc.cluster.local:3100/ready', urllib.request.urlopen('http://loki.aiops.svc.cluster.local:3100/ready', timeout=5).status)"
+http://loki.aiops.svc.cluster.local:3100/ready 200
+
+$ kubectl --context kind-platform -n aiops exec deploy/aiops-agent -- python -c "import urllib.request; print('http://tempo.aiops.svc.cluster.local:3200/ready', urllib.request.urlopen('http://tempo.aiops.svc.cluster.local:3200/ready', timeout=5).status)"
+http://tempo.aiops.svc.cluster.local:3200/ready 200
+
+
+## 2. Release v3 avec FAIL_RATE=100, poussée dans Git
+$ ./scripts/bump-and-push.sh v3 100
+pushed: v3 (fail_rate=100%)
+waiting for ArgoCD to sync...
+synced to 75759a7 (sync=Synced)
+rollout phase: Progressing
+follow it with: kubectl argo rollouts get rollout orders-api -n orders --watch
+
+11:03:52  Rollout abandonné (phase Degraded)
+$ kubectl --context kind-platform -n orders get rollout orders-api -o jsonpath='{.status.message}{"\n"}'
+RolloutAborted: Rollout aborted update to revision 3: Background analysis phase error/failed: Metric "success-rate" assessed Failed due to failed (3) > failureLimit (2)
+
+
+## 3. Alerte OrdersApiRolloutAborted (Prometheus -> Alertmanager -> agent)
+11:04:22  alerte OrdersApiRolloutAborted en état firing
+$ curl -s -m 5 'http://localhost:30093/api/v1/alerts' | jq -r '.data.alerts[] | select(.labels.alertname=="OrdersApiRolloutAborted") | "[\(.state)] \(.labels.alertname) rollout=\(.labels.rollout) namespace=\(.labels.namespace)"'
+[firing] OrdersApiRolloutAborted rollout=orders-api namespace=orders
+
+
+## 4. Analyse de l'agent : verdict du code, citation de Loki
+11:05:53  ligne ANALYSIS_RESULT de l'agent pour cette alerte
+$ ./scripts/last-analysis.sh 15m | sed -e 's/\x1b\[[0-9;]*m//g'
+{
+  "alertname": "OrdersApiRolloutAborted",
+  "verdict": "CanaryAnalysisFailed",
+  "confidence": "high",
+  "cause": "Argo Rollouts a retiré le canary v3 : la métrique success-rate a mesuré 0.0 % (0) alors que l'analyse exige >= 95.0 % (0.95) (3 mesures en échec, limite 2). Dernier commit synchronisé par Argo CD : 75759a7.",
+  "canary": {
+    "rollout": "orders-api",
+    "version": "v3",
+    "analysis_run": "orders-api-5cbf9dcdc5-3",
+    "failed": [
+      {
+        "name": "success-rate",
+        "measured": 0.0,
+        "condition": "result[0] >= 0.95",
+        "failed": 3,
+        "failure_limit": 2
+      }
+    ],
+    "revision": "75759a7b17c5364c165e037a201687d30d71708e"
+  },
+  "remediation": {
+    "status": "none",
+    "rollout": null,
+    "from": null,
+    "to": null,
+    "reason": "Argo Rollouts a déjà retiré le canary ; correction dans Git."
+  },
+  "loki_citation": {
+    "source": "loki",
+    "pod": "envoy-envoy-gateway-system-platform-f2076d6c-7f8fb9784d-jn5c2",
+    "timestamp": "2026-12-10T11:03:35Z",
+    "trace_id": "114440ca82d7e7d2ce102cf8e26b908f",
+    "line": "{\"duration_ms\":0,\"method\":\"GET\",\"path\":\"/api/orders\",\"route\":\"httproute/orders/orders-api/rule/0/match/0/orders_local\",\"start_time\":\"2026-12-10T11:03:25.898Z\",\"status\":500,\"trace_id\":\"114440ca82d7e7d2ce102cf8e26b908f\",\"upstream\":\"10.244.2.21:3000\"}"
+  },
+  "citation_in_analysis": false,
+  "error_traces": [
+    {
+      "trace_id": "114440ca82d7e7d2ce102cf8e26b908f",
+      "grafana_url": "http://localhost:30094/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22114440ca82d7e7d2ce102cf8e26b908f%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221796897005898%22%2C%22to%22%3A%221796904205898%22%7D%7D%7D"
+    },
+    {
+      "trace_id": "2ffd7136cdb400fe6312458eea8ac129",
+      "grafana_url": "http://localhost:30094/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%222ffd7136cdb400fe6312458eea8ac129%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221796897003741%22%2C%22to%22%3A%221796904203741%22%7D%7D%7D"
+    },
+    {
+      "trace_id": "1bde04cfff362270eb9cf9cc69e5c6b6",
+      "grafana_url": "http://localhost:30094/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%221bde04cfff362270eb9cf9cc69e5c6b6%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221796897002663%22%2C%22to%22%3A%221796904202663%22%7D%7D%7D"
+    }
+  ],
+  "analysis": "La cause racine de l'incident est que le canary v3 a été retiré par Argo Rollouts en raison d'une métrique success-rate de 0.0 %, alors que l'analyse exigeait un seuil de 95.0 %. La preuve déterminante est que l'AnalysisRun a évalué la métrique success-rate à 0.0 % et a échoué après 3 tentatives, dépassant la limite de 2 échecs autorisés. L'action corrective recommandée est de corriger la version dans Git (revert du commit 75759a7 ou nouveau commit), puis de laisser Argo CD synchroniser.",
+  "llm_ok": true,
+  "duration_s": 78.04
+}
+
+Contrôles sur la ligne ANALYSIS_RESULT (commit de la release : 75759a7) :
+  verdict=CanaryAnalysisFailed  version canary=v3  citation.source=loki  citation.trace_id=114440ca82d7e7d2ce102cf8e26b908f  traces en erreur=3  citation_in_analysis=false
+
+
+## 5. La trace citée : une requête v3 en erreur (Tempo)
+$ curl Grafana -> Tempo /api/traces/114440ca82d7e7d2ce102cf8e26b908f
+envoy-gateway   version=-   pod=-                                span=router httproute/orders/orders-api/rule/0 egress http=500 status=STATUS_CODE_ERROR
+envoy-gateway   version=-   pod=-                                span=ingress http=500 status=STATUS_CODE_ERROR
+orders-api      version=v3  pod=orders-api-5cbf9dcdc5-8wph8      span=middleware - query http= status=
+orders-api      version=v3  pod=orders-api-5cbf9dcdc5-8wph8      span=middleware - expressInit http= status=
+orders-api      version=v3  pod=orders-api-5cbf9dcdc5-8wph8      span=middleware - <anonymous> http= status=
+orders-api      version=v3  pod=orders-api-5cbf9dcdc5-8wph8      span=middleware - jsonParser http= status=
+orders-api      version=v3  pod=orders-api-5cbf9dcdc5-8wph8      span=middleware - <anonymous> http= status=
+orders-api      version=v3  pod=orders-api-5cbf9dcdc5-8wph8      span=request handler - /api/orders http= status=
+orders-api      version=v3  pod=orders-api-5cbf9dcdc5-8wph8      span=GET /api/orders http=500 status=STATUS_CODE_ERROR
+
+
+## 6. Ses logs (Loki), retrouvés par le trace_id
+$ LogQL {k8s_namespace_name=~"envoy-gateway-system|orders"} |= "114440ca82d7e7d2ce102cf8e26b908f"
+envoy-envoy-gateway-system-platform-f2076d6c-7f8fb9784d-jn5c2 | {"duration_ms":0,"method":"GET","path":"/api/orders","route":"httproute/orders/orders-api/rule/0/match/0/orders_local","start_time":"2026-12-10T11:03:25.898Z","status":500,"trace_id":"114440ca82d7e7d2ce102cf8e26b908f","upstream":"10.244.2.21:3000"}
+1 ligne(s)
+
+Lien Grafana enregistré par l'agent :
+http://localhost:30094/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22query%22%3A%22114440ca82d7e7d2ce102cf8e26b908f%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%221796897005898%22%2C%22to%22%3A%221796904205898%22%7D%7D%7D
+
+## 7. Retour à v2 dans Git, l'alerte retombe
+$ ./scripts/bump-and-push.sh v2 0
+pushed: v2 (fail_rate=0%)
+waiting for ArgoCD to sync...
+synced to 1d56a36 (sync=Synced)
+rollout phase: Healthy
+follow it with: kubectl argo rollouts get rollout orders-api -n orders --watch
+
+11:06:01  Rollout Healthy
+11:06:11  alerte OrdersApiRolloutAborted retombée
+$ kubectl --context kind-platform -n argocd get application orders-api -o jsonpath='sync={.status.sync.status} health={.status.health.status}{"\n"}'
+sync=Synced health=Healthy
+
+$ git log --oneline -3
+1d56a36 release: orders-api v2 (fail_rate=0%)
+75759a7 release: orders-api v3 (fail_rate=100%)
+b353799 chore(images): deploy the signed agent sha-fb8e104
+

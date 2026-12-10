@@ -6,6 +6,7 @@ from types import SimpleNamespace as NS
 from app.collector import Evidence
 from app.telemetry import (
     MAX_CITATION_CHARS,
+    attach_citation,
     choose_citation,
     collect_error_traces,
     collect_pod_logs_from_loki,
@@ -203,6 +204,17 @@ def test_cited_line_is_truncated_and_fenced_as_data():
     block = format_citation_for_prompt(citation)
     assert "<<<LOG\n" in block and "\nLOG>>>" in block
     assert "DONNEE" in block
+
+
+def test_the_published_analysis_always_carries_the_loki_line():
+    citation = {"source": "loki", "pod": "envoy-1", "timestamp": "t", "line": '{"status":500}',
+                "trace_id": TRACE}
+    text = attach_citation("Le canary v3 a échoué.", citation)
+    assert text.endswith('\n{"status":500}') and TRACE in text and "envoy-1" in text
+    # Déjà citée par le LLM : rien n'est ajouté.
+    quoted = 'Preuve : {"status":500} dans Loki.'
+    assert attach_citation(quoted, citation) == quoted
+    assert attach_citation("texte", None) == "texte"
 
 
 def test_a_log_line_cannot_close_the_data_fence():

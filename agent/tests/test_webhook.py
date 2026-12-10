@@ -289,7 +289,10 @@ def test_canary_alert_end_to_end_logs_the_verdict(monkeypatch, caplog):
     assert result["verdict"]["code"] == "CanaryAnalysisFailed"
     assert result["canary"]["revision"] == REVISION
     assert result["remediation"]["status"] == "none"
-    assert result["analysis"] == "texte du LLM"
+    # Le LLM n'a pas cité la ligne : le code l'ajoute au texte publié.
+    assert result["analysis"].startswith("texte du LLM\n\nPreuve (Loki, envoy-1")
+    assert result["analysis"].endswith(access_log)
+    assert result["citation_in_analysis"] is False
     assert result["collection_errors"] == []
     failed = [m for m in result["canary"]["metrics"] if m["phase"] == "Failed"]
     assert failed[0]["name"] == "success-rate" and failed[0]["threshold"] == 0.95
