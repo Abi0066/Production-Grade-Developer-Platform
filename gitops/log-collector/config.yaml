@@ -1,0 +1,43 @@
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  filelog:
+    # Seulement les namespaces que l'on diagnostique : la plateforme, Argo CD
+    # et Kyverno restent dans `kubectl logs`.
+    include:
+      - /var/log/pods/orders_*/*/*.log
+      - /var/log/pods/aiops_*/*/*.log
+      - /var/log/pods/envoy-gateway-system_*/*/*.log
+      - /var/log/pods/argo-rollouts_*/*/*.log
+    # Un collecteur relancé reprend à la fin des fichiers : pas de doublons.
+    start_at: end
+    include_file_path: false
+    operators:
+      # Format CRI de containerd ; ajoute k8s.namespace.name, k8s.pod.name,
+      # k8s.pod.uid, k8s.container.name et k8s.container.restart_count,
+      # lus dans le chemin du fichier.
+      - type: container
+        id: container-parser
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch: {}
+
+exporters:
+  otlp/gateway:
+    endpoint: otel-gateway.aiops.svc.cluster.local:4317
+    tls:
+      insecure: true
+
+service:
+  extensions: [health_check]
+  pipelines:
+    logs:
+      receivers: [filelog]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/gateway]

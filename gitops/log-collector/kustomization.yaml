@@ -1,0 +1,19 @@
+# Collecteur des logs des nœuds (phase 6) : lit les fichiers de logs des
+# conteneurs sur chaque nœud et les envoie à otel-gateway, qui les range dans
+# Loki.
+#
+# Namespace à part, et la seule exception aux Pod Security Standards
+# « restricted » : lire /var/log/pods demande un volume hostPath, que même le
+# niveau « baseline » refuse. Le pod reste en lecture seule, sans aucune
+# capacité, et ne fait que lire ce dossier.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: otel-agent
+resources:
+  - namespace.yaml
+  - networkpolicies.yaml
+  - otel-node.yaml
+configMapGenerator:
+  - name: otel-node-config
+    files:
+      - config.yaml=config.yaml
