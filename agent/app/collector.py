@@ -100,6 +100,10 @@ class Evidence:
     # choisie comme preuve (module `telemetry`).
     loki_logs: List[Dict[str, str]] = field(default_factory=list)
     error_traces: List[Dict[str, Any]] = field(default_factory=list)
+    # Deux candidates, écrites par deux collectes parallèles ; la citation
+    # retenue (loki_citation) est choisie après, par telemetry.choose_citation.
+    pod_citation: Optional[Dict[str, str]] = None
+    trace_citation: Optional[Dict[str, str]] = None
     loki_citation: Optional[Dict[str, str]] = None
 
     # Ce que l'agent a réussi ou échoué à collecter (transparence).

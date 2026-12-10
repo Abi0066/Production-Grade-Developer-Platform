@@ -59,6 +59,7 @@ from .collector import (
 )
 from .canary import collect_canary, diagnose_canary, format_canary_constraint
 from .telemetry import (
+    choose_citation,
     collect_error_traces,
     collect_pod_logs_from_loki,
     format_citation_for_prompt,
@@ -662,6 +663,7 @@ async def analyze_one_alert(alert: Alert) -> None:
                 )
             )
     await asyncio.gather(*collections)
+    evidence.loki_citation = choose_citation(evidence)
 
     # --- 3. Verdict déterministe -------------------------------------
     # Le code tranche la cause à partir des champs structurés (raison
@@ -762,6 +764,7 @@ async def analyze_one_alert(alert: Alert) -> None:
                 # aucune.
                 "remediation": action,
                 "loki_citation": evidence.loki_citation,
+                "citation_in_analysis": _cited(evidence.loki_citation, result),
                 "error_traces": evidence.error_traces,
                 "analysis": result.get("analysis"),
                 "llm_ok": result.get("ok"),
@@ -772,6 +775,14 @@ async def analyze_one_alert(alert: Alert) -> None:
             ensure_ascii=False,
         ),
     )
+
+
+def _cited(citation, result) -> bool | None:
+    """Le texte du LLM reprend-il la ligne citée ? Vérifié par le code : la
+    preuve est dans `loki_citation` quoi que le modèle écrive."""
+    if not citation or not result.get("analysis"):
+        return None
+    return citation["line"] in result["analysis"]
 
 
 def _error_trace_service(alert: Alert) -> str:
@@ -801,9 +812,17 @@ async def analyze_canary_alert(alert: Alert, started: datetime) -> None:
     telemetry = Evidence()
     service = _error_trace_service(alert)
     if http_client is not None and service:
+        # Seules les requêtes du canary : sa version, pas celle du stable.
         await collect_error_traces(
-            http_client, TEMPO_URL, LOKI_URL, GRAFANA_URL, service, telemetry
+            http_client,
+            TEMPO_URL,
+            LOKI_URL,
+            GRAFANA_URL,
+            service,
+            telemetry,
+            version=ctx.canary_version or "",
         )
+    telemetry.loki_citation = choose_citation(telemetry)
     citation_block = format_citation_for_prompt(telemetry.loki_citation)
     if citation_block:
         verdict_block += "\n\n" + citation_block
@@ -876,6 +895,7 @@ async def analyze_canary_alert(alert: Alert, started: datetime) -> None:
                     "reason": "Argo Rollouts a déjà retiré le canary ; correction dans Git.",
                 },
                 "loki_citation": telemetry.loki_citation,
+                "citation_in_analysis": _cited(telemetry.loki_citation, result),
                 "error_traces": telemetry.error_traces,
                 "analysis": result.get("analysis"),
                 "llm_ok": result.get("ok"),
