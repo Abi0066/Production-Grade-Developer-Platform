@@ -44,6 +44,7 @@ echo "$LINE" | sed 's/^.*ANALYSIS_RESULT //' | jq -C '{
          timestamp: .loki_citation.timestamp, trace_id: .loki_citation.trace_id,
          line: .loki_citation.line}
       else null end),
+    citation_in_analysis,
     error_traces: [(.error_traces // [])[] | {trace_id, grafana_url}],
     analysis,
     llm_ok,

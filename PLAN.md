@@ -108,6 +108,10 @@ Dix phases, dans un ordre où chacune laisse une plateforme qui fonctionne. Les 
 6. **Une observabilité complète**
    - À faire : instrumenter orders-api avec OpenTelemetry, ajouter un OTel Collector, Loki pour les logs et Tempo pour les traces, reliés dans Grafana. L'agent lit désormais les logs dans Loki, qui survivent au redémarrage du pod.
    - Fini quand : depuis une alerte, on ouvre la trace d'une requête en erreur et ses logs, et l'analyse de l'agent cite une ligne venue de Loki.
+   - Écarts (2026-12-10) :
+     - orders-api est instrumenté sans toucher à son dépôt ni à son image. Un init container copie l'auto-instrumentation Node.js officielle d'OpenTelemetry, chargée par `NODE_OPTIONS`, sans OpenTelemetry Operator.
+     - Le collecteur qui lit `/var/log/pods` monte un hostPath. Son namespace `otel-agent` est donc la seule exception au niveau « restricted » : enforce privileged, audit restricted.
+     - Deux PR, parce que Kyverno n'admet que l'image de l'agent signée sur main : le code d'abord, puis l'image épinglée et la preuve de bout en bout.
 7. **Le zéro downtime prouvé**
    - À faire : un test de charge k6 à débit constant pendant une montée de version saine et pendant le drain d'un nœud ; ajouter un PodDisruptionBudget et répartir les pods sur les nœuds.
    - Fini quand : le rapport k6 montre zéro requête en échec pendant la montée de v2 et pendant le drain. Pour v3, il mesure la part d'erreurs que le canary a laissé passer.
