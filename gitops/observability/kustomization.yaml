@@ -77,6 +77,15 @@ configMapGenerator:
   # les dashboards) et le dashboard lui-même. Le JSON reste un .json, que
   # l'on peut réexporter depuis l'interface de Grafana sans le noyer dans du
   # YAML.
+  # Généré (nom suffixé par un hash) : modifier une source de données
+  # relance Grafana, qui ne relit son provisionnement qu'au démarrage.
+  - name: grafana-datasource
+    files:
+      - datasources.yaml=grafana/datasources.yaml
+    options:
+      labels:
+        app.kubernetes.io/name: grafana
+
   - name: grafana-dashboards
     files:
       - dashboard.yaml=grafana/dashboards/provider.yaml
