@@ -69,7 +69,10 @@ run "git log --oneline -1"
 run "$K -n argocd get applications.argoproj.io"
 run "$K -n aiops get deploy aiops-agent -o jsonpath='{.spec.template.spec.containers[0].image}{\"\\n\"}'"
 run "$K -n aiops get pods -l app=aiops-agent -o jsonpath='{range .items[*]}{.metadata.name} ready={.status.containerStatuses[0].ready} imageID={.status.containerStatuses[0].imageID}{\"\\n\"}{end}'"
-run "$K -n aiops get deploy aiops-agent -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{\"\\n\"}{end}' | grep -E '^(LOKI_URL|TEMPO_URL|GRAFANA_URL)='"
+echo "L'agent joint Loki et Tempo (URL par défaut de agent/app/main.py, NetworkPolicy loki-ingress et tempo-ingress) :"
+for url in http://loki.aiops.svc.cluster.local:3100/ready http://tempo.aiops.svc.cluster.local:3200/ready; do
+  run "$K -n aiops exec deploy/aiops-agent -- python -c \"import urllib.request; print('$url', urllib.request.urlopen('$url', timeout=5).status)\""
+done
 
 sec "2. Release v3 avec FAIL_RATE=100, poussée dans Git"
 run "./scripts/bump-and-push.sh v3 100"
