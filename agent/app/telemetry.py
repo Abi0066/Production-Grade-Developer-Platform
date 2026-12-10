@@ -349,6 +349,25 @@ def format_citation_for_prompt(citation: Optional[Dict[str, str]]) -> str:
     )
 
 
+def attach_citation(analysis: str, citation: Optional[Dict[str, str]]) -> str:
+    """Le texte publié contient toujours la ligne de Loki.
+
+    Le LLM reçoit la consigne de la citer, mais un petit modèle local ne la
+    suit pas toujours. Le code ne lui confie donc pas la preuve : si la
+    ligne manque dans le texte, il l'ajoute à la fin, avec sa source.
+    """
+    if not citation or not analysis:
+        return analysis
+    line = citation["line"]
+    if line.removesuffix(" [...]") in analysis:
+        return analysis
+    where = [citation.get("pod") or "log", citation.get("timestamp", "")]
+    if citation.get("trace_id"):
+        where.append("trace " + citation["trace_id"])
+    source = ", ".join(w for w in where if w)
+    return f"{analysis.rstrip()}\n\nPreuve (Loki, {source}) :\n{line}"
+
+
 def neutralize_line(line: str) -> str:
     """Une ligne de log ne peut ni changer de ligne ni fermer le bloc de
     données qui l'entoure dans le prompt : retours à la ligne et balises

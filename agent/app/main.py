@@ -59,6 +59,7 @@ from .collector import (
 )
 from .canary import collect_canary, diagnose_canary, format_canary_constraint
 from .telemetry import (
+    attach_citation,
     choose_citation,
     collect_error_traces,
     collect_pod_logs_from_loki,
@@ -715,6 +716,11 @@ async def analyze_one_alert(alert: Alert) -> None:
             verdict_block,
             timeout=LLM_TIMEOUT,
         )
+    # Le LLM a-t-il cité la ligne de lui-même ? Puis le code l'ajoute s'il
+    # ne l'a pas fait : la preuve ne dépend pas du modèle.
+    llm_quoted = _cited(evidence.loki_citation, result)
+    if result.get("analysis"):
+        result["analysis"] = attach_citation(result["analysis"], evidence.loki_citation)
 
     elapsed = (datetime.now(timezone.utc) - started).total_seconds()
 
@@ -764,7 +770,7 @@ async def analyze_one_alert(alert: Alert) -> None:
                 # aucune.
                 "remediation": action,
                 "loki_citation": evidence.loki_citation,
-                "citation_in_analysis": _cited(evidence.loki_citation, result),
+                "citation_in_analysis": llm_quoted,
                 "error_traces": evidence.error_traces,
                 "analysis": result.get("analysis"),
                 "llm_ok": result.get("ok"),
@@ -778,8 +784,8 @@ async def analyze_one_alert(alert: Alert) -> None:
 
 
 def _cited(citation, result) -> bool | None:
-    """Le texte du LLM reprend-il la ligne citée ? Vérifié par le code : la
-    preuve est dans `loki_citation` quoi que le modèle écrive."""
+    """Le texte du LLM reprend-il la ligne citée ? Mesuré avant que le code
+    ne l'ajoute (attach_citation) : dit si le modèle a suivi la consigne."""
     if not citation or not result.get("analysis"):
         return None
     # Une ligne coupée se cite aussi sans sa marque de coupure.
@@ -839,6 +845,9 @@ async def analyze_canary_alert(alert: Alert, started: datetime) -> None:
         result = await call_ollama(
             http_client, OLLAMA_URL, OLLAMA_MODEL, context, verdict_block, timeout=LLM_TIMEOUT
         )
+    llm_quoted = _cited(telemetry.loki_citation, result)
+    if result.get("analysis"):
+        result["analysis"] = attach_citation(result["analysis"], telemetry.loki_citation)
     elapsed = (datetime.now(timezone.utc) - started).total_seconds()
 
     if result.get("ok"):
@@ -896,7 +905,7 @@ async def analyze_canary_alert(alert: Alert, started: datetime) -> None:
                     "reason": "Argo Rollouts a déjà retiré le canary ; correction dans Git.",
                 },
                 "loki_citation": telemetry.loki_citation,
-                "citation_in_analysis": _cited(telemetry.loki_citation, result),
+                "citation_in_analysis": llm_quoted,
                 "error_traces": telemetry.error_traces,
                 "analysis": result.get("analysis"),
                 "llm_ok": result.get("ok"),
