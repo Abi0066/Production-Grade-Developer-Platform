@@ -8,13 +8,14 @@ spec:
   # sous podman sont limités à 2048 tâches, threads compris (voir PLAN.md,
   # « Risques et pièges connus »).
   concurrency: 2
-  # Phase 6 : chaque requête ouvre une trace (envoyée à otel-gateway, puis à
-  # Tempo) et écrit une ligne d'accès JSON qui porte le même trace_id. Le
-  # collecteur des nœuds range cette ligne dans Loki : depuis la trace, on
-  # retrouve le log, et inversement.
+  # Phase 6 : chaque requête écrit une ligne d'accès JSON qui porte son
+  # trace_id ; le collecteur des nœuds la range dans Loki. Une requête sur
+  # dix est tracée (otel-gateway, puis Tempo) : le générateur de charge en
+  # envoie une vingtaine par seconde, et 100 % rempliraient le volume de
+  # Tempo. Pour une trace gardée, on retrouve son log, et inversement.
   telemetry:
     tracing:
-      samplingRate: 100
+      samplingRate: 10
       provider:
         type: OpenTelemetry
         serviceName: envoy-gateway
