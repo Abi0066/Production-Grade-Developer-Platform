@@ -12,12 +12,17 @@
 # is read from its Secret and never printed.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+if [ "$(git branch --show-current)" = main ]; then
+  echo "refused: this script pushes releases, run it on a working branch" >&2
+  exit 1
+fi
 export PATH="$HOME/.local/bin:$PATH"
 K="kubectl --context kind-platform"
 PROM=http://localhost:30093
 P=$($K -n aiops get secret aiops-grafana-admin -o jsonpath='{.data.password}' | base64 -d)
 G="http://localhost:30094"
-gq() { curl -s -u "admin:$P" "$@"; }
+# Password passed to curl on stdin (-K -), never on its command line (ps).
+gq() { printf 'user = "admin:%s"\n' "$P" | curl -s -K - "$@"; }
 sec() { echo; echo "## $*"; }
 run() { echo "\$ $1"; eval "$1" 2>&1; echo; }
 stamp() { echo "$(date -u +%H:%M:%S)  $*"; }
@@ -37,10 +42,15 @@ alert_firing() {
     | jq -e '[.data.alerts[] | select(.labels.alertname=="OrdersApiRolloutAborted" and .state=="firing")] | length > 0'
 }
 alert_gone() { ! alert_firing; }
-agent_line() {
-  $K -n aiops logs deploy/aiops-agent --since=15m | grep ANALYSIS_RESULT | tail -1 \
-    | sed 's/^.*ANALYSIS_RESULT //' | jq -e "select(.alertname==\"OrdersApiRolloutAborted\")"
+# The agent's analysis of THIS release: matched on the commit it reports, so
+# a result left by an earlier run is never taken for this one.
+agent_result() {
+  $K -n aiops logs deploy/aiops-agent --since=15m | grep ANALYSIS_RESULT \
+    | sed 's/^.*ANALYSIS_RESULT //' \
+    | jq -c --arg rel "$REL" 'select(.alertname=="OrdersApiRolloutAborted" and ((.canary.revision // "") | startswith($rel)))' \
+    | tail -1
 }
+agent_line() { [ -n "$(agent_result)" ]; }
 
 read -r -d '' SPANS_PY <<'EOF'
 import json, sys
@@ -87,7 +97,7 @@ run "curl -s -m 5 '$PROM/api/v1/alerts' | jq -r '.data.alerts[] | select(.labels
 sec "4. Analyse de l'agent : verdict du code, citation de Loki"
 wait_for 300 "ligne ANALYSIS_RESULT de l'agent pour cette alerte" agent_line
 run "./scripts/last-analysis.sh 15m | sed -e 's/\\x1b\\[[0-9;]*m//g'"
-RESULT=$($K -n aiops logs deploy/aiops-agent --since=15m | grep ANALYSIS_RESULT | tail -1 | sed 's/^.*ANALYSIS_RESULT //')
+RESULT=$(agent_result)
 TID=$(echo "$RESULT" | jq -r '.loki_citation.trace_id // empty')
 echo "Contrôles sur la ligne ANALYSIS_RESULT (commit de la release : $REL) :"
 echo "$RESULT" | jq -r '"  verdict=\(.verdict.code)  version canary=\(.canary.canary_version)  citation.source=\(.loki_citation.source)  citation.trace_id=\(.loki_citation.trace_id)  traces en erreur=\(.error_traces | length)  citation_in_analysis=\(.citation_in_analysis)"'

@@ -1,16 +1,18 @@
 # Phase 6 (2/3) — depuis l'alerte d'un canary en échec : la trace d'une requête en erreur, ses logs, la citation de Loki
 # Capturé le 2026-12-10 de 11:02 à 11:06 UTC sur Fedora, Podman sans root, kind, avec ./scripts/evidence-06b.sh.
 # Le cluster suit la branche phase-6b-agent-loki ; l'agent tourne avec l'image signée sha-fb8e104 publiée
-# par images-release.yml après la PR #24 (admise par Kyverno). Mot de passe Grafana lu dans le Secret, jamais affiché.
+# par images-release.yml au merge de la PR #24 (le pod est prêt : Kyverno a admis l'image, cf. 05a). Mot de passe Grafana lu dans le Secret, jamais affiché.
 #
 # Lecture : les lignes « HH:MM:SS  <condition> » sont écrites par le script quand la condition devient vraie.
 # Les commandes sont précédées de « $ » avec leur sortie brute.
 #
 # Résumé :
 #   - La release v3 (FAIL_RATE=100) est poussée dans Git ; l'analyse du canary la retire (success-rate 0 %).
-#   - L'alerte OrdersApiRolloutAborted part de Prometheus vers l'agent.
-#   - L'agent, sans aide du LLM, trouve dans Tempo trois traces en erreur, filtrées sur la version du canary (v3),
-#     lit dans Loki le log d'accès d'Envoy de la plus récente (status 500, même trace_id), et l'enregistre
+#   - L'alerte OrdersApiRolloutAborted passe en firing dans Prometheus ; l'agent la reçoit (son ANALYSIS_RESULT
+#     porte ce nom d'alerte et le commit de la release).
+#   - L'agent, sans aide du LLM, trouve dans Tempo trois traces en erreur (sa requête TraceQL filtre sur la
+#     version du canary et il trie par date : agent/app/telemetry.py, non visible dans cette sortie), lit dans
+#     Loki le log d'accès d'Envoy de la première (status 500, même trace_id, pod v3 en section 5), et l'enregistre
 #     comme preuve dans ANALYSIS_RESULT (loki_citation), avec le lien Grafana de chaque trace.
 #   - La trace citée va d'Envoy (500, STATUS_CODE_ERROR) au span GET /api/orders d'un pod orders-api v3.
 #   - Limite constatée : citation_in_analysis=false. Le LLM local a rédigé son explication sans reprendre la

@@ -14,7 +14,8 @@ cd "$(dirname "$0")/.." || exit 1
 K="kubectl --context kind-platform"
 P=$($K -n aiops get secret aiops-grafana-admin -o jsonpath='{.data.password}' | base64 -d)
 G="http://localhost:30094"
-gq() { curl -s -u "admin:$P" "$@"; }
+# Password passed to curl on stdin (-K -), never on its command line (ps).
+gq() { printf 'user = "admin:%s"\n' "$P" | curl -s -K - "$@"; }
 sec() { echo; echo "## $*"; }
 run() { echo "\$ $1"; eval "$1" 2>&1; echo; }  # one string: the command shown is the one run
 
