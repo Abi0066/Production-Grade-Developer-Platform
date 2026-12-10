@@ -22,6 +22,8 @@ spec:
       labels:
         app: otel-gateway
     spec:
+      # Aucun accès à l'API Kubernetes.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

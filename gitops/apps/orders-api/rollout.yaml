@@ -89,6 +89,11 @@ spec:
               value: "http://otel-gateway.aiops.svc.cluster.local:4318"
             - name: OTEL_TRACES_EXPORTER
               value: "otlp"
+            # Tracer seulement ce qu'Envoy a choisi de tracer (une requête
+            # sur dix). Sans parent (sondes du kubelet, scrapes de
+            # Prometheus), aucune trace : ce serait du bruit dans Tempo.
+            - name: OTEL_TRACES_SAMPLER
+              value: "parentbased_always_off"
             - name: OTEL_METRICS_EXPORTER
               value: "none"
             - name: OTEL_LOGS_EXPORTER

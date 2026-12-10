@@ -5,7 +5,9 @@
 # Namespace à part, et la seule exception aux Pod Security Standards
 # « restricted » : lire /var/log/pods demande un volume hostPath, que même le
 # niveau « baseline » refuse. Le pod reste en lecture seule, sans aucune
-# capacité, et ne fait que lire ce dossier.
+# capacité ni jeton d'API, et ne fait que lire ce dossier. Le montage lui
+# donne accès aux logs de tous les namespaces du nœud ; sa configuration
+# n'en envoie que quatre à Loki.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: otel-agent

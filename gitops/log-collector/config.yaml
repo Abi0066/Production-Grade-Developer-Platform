@@ -11,9 +11,20 @@ receivers:
       - /var/log/pods/aiops_*/*/*.log
       - /var/log/pods/envoy-gateway-system_*/*/*.log
       - /var/log/pods/argo-rollouts_*/*/*.log
-    # Un collecteur relancé reprend à la fin des fichiers : pas de doublons.
+    # Pas les logs du chemin des logs lui-même : quand Loki est indisponible,
+    # otel-gateway logge des erreurs d'export, qui repartiraient vers Loki.
+    exclude:
+      - /var/log/pods/aiops_otel-gateway-*/*/*.log
+      - /var/log/pods/aiops_loki-*/*/*.log
+      - /var/log/pods/aiops_tempo-*/*/*.log
+    # Un collecteur relancé reprend à la fin des fichiers : pas de doublons,
+    # mais les lignes écrites pendant son arrêt (quelques secondes, lors
+    # d'une mise à jour du DaemonSet) manquent dans Loki. Les garder
+    # demanderait un hostPath en écriture pour les positions de lecture.
     start_at: end
-    include_file_path: false
+    # L'opérateur `container` lit le namespace, le pod et le conteneur dans
+    # ce chemin (attribut log.file.path).
+    include_file_path: true
     operators:
       # Format CRI de containerd ; ajoute k8s.namespace.name, k8s.pod.name,
       # k8s.pod.uid, k8s.container.name et k8s.container.restart_count,

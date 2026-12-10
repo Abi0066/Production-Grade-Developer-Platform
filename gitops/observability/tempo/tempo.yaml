@@ -14,7 +14,7 @@ spec:
   accessModes: [ReadWriteOnce]
   resources:
     requests:
-      storage: 2Gi
+      storage: 5Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -34,6 +34,8 @@ spec:
       labels:
         app: tempo
     spec:
+      # Aucun accès à l'API Kubernetes.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
