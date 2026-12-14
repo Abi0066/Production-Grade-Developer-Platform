@@ -7,7 +7,7 @@
 
 # Épinglée par DIGEST (voir app/Dockerfile pour le raisonnement) : le tag
 # `3.12-slim` est mobile, le digest ne l'est pas. Dependabot met à jour.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # Mêmes correctifs que dans app/Dockerfile : libzstd1 (CVE-2026-124851) et
 # OpenSSL (CVE-2026-107494, CVE-2026-124709), tous HIGH, puis la glibc
