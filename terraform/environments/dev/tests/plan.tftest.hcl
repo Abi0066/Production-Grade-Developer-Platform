@@ -65,3 +65,13 @@ run "eks_refuses_the_whole_internet" {
   }
   expect_failures = [var.eks_public_access_cidrs]
 }
+
+# Deux moitiés d'Internet valent Internet entier.
+run "eks_refuses_wide_ranges" {
+  command = plan
+  variables {
+    enable_eks              = true
+    eks_public_access_cidrs = ["0.0.0.0/1", "128.0.0.0/1"]
+  }
+  expect_failures = [var.eks_public_access_cidrs]
+}

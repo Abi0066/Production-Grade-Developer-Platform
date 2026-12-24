@@ -32,6 +32,13 @@ resource "aws_iam_role_policy_attachment" "cluster" {
 }
 
 # 3. Plan de contrôle
+# Sans cette ressource, EKS crée lui-même le groupe de logs : gardé sans limite
+# de durée, et toujours là après un `terraform destroy`.
+resource "aws_cloudwatch_log_group" "cluster" {
+  name              = "/aws/eks/${var.name}/cluster"
+  retention_in_days = 30
+}
+
 resource "aws_eks_cluster" "main" {
   name     = var.name
   role_arn = aws_iam_role.cluster.arn
@@ -66,7 +73,10 @@ resource "aws_eks_cluster" "main" {
     }
   }
 
-  depends_on = [aws_iam_role_policy_attachment.cluster]
+  depends_on = [
+    aws_iam_role_policy_attachment.cluster,
+    aws_cloudwatch_log_group.cluster,
+  ]
 }
 
 # 4. CNI : sans enableNetworkPolicy, les NetworkPolicy de gitops/ seraient
@@ -75,6 +85,10 @@ resource "aws_eks_addon" "vpc_cni" {
   cluster_name         = aws_eks_cluster.main.name
   addon_name           = "vpc-cni"
   configuration_values = jsonencode({ enableNetworkPolicy = "true" })
+
+  # EKS installe déjà ce CNI à la création du cluster : l'add-on reprend sa
+  # configuration au lieu d'échouer sur un conflit.
+  resolve_conflicts_on_create = "OVERWRITE"
 }
 
 # 5. Rôle des nœuds : rejoindre le cluster, réseau, lecture des images
@@ -101,11 +115,16 @@ resource "aws_iam_role_policy_attachment" "node" {
 }
 
 # 6. Nœuds
+# default_tags du provider ne descend pas jusqu'aux instances et aux disques
+# créés par le node group : le launch template les étiquette.
+data "aws_default_tags" "current" {}
+
 resource "aws_launch_template" "node" {
   name_prefix = "${var.name}-node-"
 
-  # IMDSv2 obligatoire et un seul saut réseau : un pod ne peut pas lire les
-  # identifiants IAM de son nœud.
+  # IMDSv2 obligatoire et un seul saut réseau : un pod ordinaire ne peut pas
+  # lire les identifiants IAM de son nœud. Un pod en hostNetwork le peut encore
+  # (le niveau « restricted » les interdit dans aiops et orders).
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
@@ -118,6 +137,14 @@ resource "aws_launch_template" "node" {
       volume_size = var.node_disk_size
       volume_type = "gp3"
       encrypted   = true
+    }
+  }
+
+  dynamic "tag_specifications" {
+    for_each = toset(["instance", "volume"])
+    content {
+      resource_type = tag_specifications.value
+      tags          = merge(data.aws_default_tags.current.tags, { Name = "${var.name}-node" })
     }
   }
 }
@@ -148,5 +175,49 @@ resource "aws_eks_node_group" "main" {
   depends_on = [
     aws_iam_role_policy_attachment.node,
     aws_eks_addon.vpc_cni,
+  ]
+}
+
+# 7. Disques persistants : Ollama, Loki et Tempo demandent des volumes. Sans ce
+# pilote ni StorageClass par défaut, leurs pods resteraient Pending.
+#
+# Le pilote reçoit son propre rôle IAM par EKS Pod Identity : il n'emprunte pas
+# celui du nœud, que le saut réseau unique d'IMDS lui interdit.
+resource "aws_iam_role" "ebs_csi" {
+  name = "${var.name}-ebs-csi"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = ["sts:AssumeRole", "sts:TagSession"]
+      Principal = { Service = "pods.eks.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "ebs_csi" {
+  role       = aws_iam_role.ebs_csi.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
+}
+
+resource "aws_eks_addon" "pod_identity" {
+  cluster_name = aws_eks_cluster.main.name
+  addon_name   = "eks-pod-identity-agent"
+  depends_on   = [aws_eks_node_group.main]
+}
+
+resource "aws_eks_addon" "ebs_csi" {
+  cluster_name         = aws_eks_cluster.main.name
+  addon_name           = "aws-ebs-csi-driver"
+  configuration_values = jsonencode({ defaultStorageClass = { enabled = true } })
+
+  pod_identity_association {
+    role_arn        = aws_iam_role.ebs_csi.arn
+    service_account = "ebs-csi-controller-sa"
+  }
+
+  depends_on = [
+    aws_eks_addon.pod_identity,
+    aws_iam_role_policy_attachment.ebs_csi,
   ]
 }

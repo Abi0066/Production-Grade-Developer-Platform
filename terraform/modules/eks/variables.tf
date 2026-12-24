@@ -20,8 +20,8 @@ variable "public_access_cidrs" {
   default     = []
 
   validation {
-    condition     = alltrue([for c in var.public_access_cidrs : can(cidrhost(c, 0)) && !endswith(c, "/0")])
-    error_message = "Chaque entrée doit être un CIDR valide, et jamais 0.0.0.0/0 : l'API serait ouverte à tout Internet."
+    condition     = alltrue([for c in var.public_access_cidrs : can(cidrnetmask(c)) && try(tonumber(split("/", c)[1]) >= 24, false)])
+    error_message = "Chaque entrée doit être un CIDR IPv4 de /24 à /32 : une plage plus large ouvrirait trop l'API."
   }
 }
 

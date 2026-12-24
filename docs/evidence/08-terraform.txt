@@ -2,8 +2,8 @@
 # Capturé le 2026-12-24 sur Fedora, avec les images et les commandes de scripts/validate.sh (que lance la CI).
 #
 # Résumé :
-#   - Le plan se construit : 17 ressources par défaut (VPC), 28 avec enable_eks = true.
-#   - EKS est désactivé par défaut. Activé, son API est privée, et ouvrir l'API à 0.0.0.0/0 est refusé.
+#   - Le plan se construit : 17 ressources par défaut (VPC), 33 avec enable_eks = true.
+#   - EKS est désactivé par défaut. Activé, son API est privée, et une plage plus large que /24 est refusée.
 #   - Les contrôles attrapent des erreurs introduites exprès (section 4).
 #   - Rien n'a été créé sur AWS : aucun `terraform apply`, aucun compte, aucun coût.
 #
@@ -11,8 +11,10 @@
 #   - Le plan est fait contre un AWS simulé (mock_provider). Il vérifie ce code, pas ce que seul AWS sait : quotas,
 #     droits IAM, versions de Kubernetes et types d'instance disponibles dans la région. Le module EKS n'a jamais
 #     été appliqué.
-#   - Trivy ne bloque que sur HIGH et CRITICAL. L'essai de la section 4 désactivait aussi le chiffrement du disque
-#     des nœuds : Trivy ne l'a pas signalé à ce niveau.
+#   - Corrigé après relecture, donc non vérifié sur AWS : add-on EBS CSI et StorageClass par défaut (volumes
+#     d'Ollama, Loki et Tempo), reprise du CNI déjà installé, groupe de logs avec rétention.
+#   - L'API est privée : `make up` depuis un poste hors du VPC demande une adresse autorisée ou un VPN.
+#   - Trivy ne bloque que sur HIGH et CRITICAL.
 #   - tflint tourne avec ses règles Terraform intégrées, sans le greffon AWS.
 #
 # Sorties filtrées : les plans complets font plusieurs centaines de lignes.
@@ -24,27 +26,35 @@ Success! The configuration is valid.
   run "default_has_no_eks"... pass
 Plan: 17 to add, 0 to change, 0 to destroy.
   run "eks_is_private_by_default"... pass
-Plan: 28 to add, 0 to change, 0 to destroy.
+Plan: 33 to add, 0 to change, 0 to destroy.
   run "eks_public_for_named_addresses"... pass
-Plan: 28 to add, 0 to change, 0 to destroy.
+Plan: 33 to add, 0 to change, 0 to destroy.
   run "eks_refuses_the_whole_internet"... pass
-Plan: 25 to add, 0 to change, 0 to destroy.
+Plan: 28 to add, 0 to change, 0 to destroy.
   on tests/plan.tftest.hcl line 64, in run "eks_refuses_the_whole_internet":
-Success! 4 passed, 0 failed.
+  run "eks_refuses_wide_ranges"... pass
+Plan: 28 to add, 0 to change, 0 to destroy.
+  on tests/plan.tftest.hcl line 74, in run "eks_refuses_wide_ranges":
+Success! 5 passed, 0 failed.
 rc=0
 
-Le plan « 25 to add » et une erreur « Invalid value for variable » appartiennent au cas 0.0.0.0/0, où l'échec est attendu.
+Les plans « 28 to add » appartiennent aux deux cas où l'échec est attendu (plages refusées).
 
 $ ressources du module EKS dans le plan
+  # module.eks[0].aws_cloudwatch_log_group.cluster will be created
+  # module.eks[0].aws_eks_addon.ebs_csi will be created
+  # module.eks[0].aws_eks_addon.pod_identity will be created
   # module.eks[0].aws_eks_addon.vpc_cni will be created
   # module.eks[0].aws_eks_cluster.main will be created
   # module.eks[0].aws_eks_node_group.main will be created
   # module.eks[0].aws_iam_role.cluster will be created
+  # module.eks[0].aws_iam_role.ebs_csi will be created
   # module.eks[0].aws_iam_role.node will be created
   # module.eks[0].aws_iam_role_policy_attachment.cluster will be created
+  # module.eks[0].aws_iam_role_policy_attachment.ebs_csi will be created
   # module.eks[0].aws_iam_role_policy_attachment.node["AmazonEC2ContainerRegistryPullOnly"] will be created
-  # module.eks[0].aws_iam_role_policy_attachment.node["AmazonEKS_CNI_Policy"] will be created
   # module.eks[0].aws_iam_role_policy_attachment.node["AmazonEKSWorkerNodePolicy"] will be created
+  # module.eks[0].aws_iam_role_policy_attachment.node["AmazonEKS_CNI_Policy"] will be created
   # module.eks[0].aws_kms_key.secrets will be created
   # module.eks[0].aws_launch_template.node will be created
 
@@ -55,12 +65,13 @@ rc=0
 ## 3. Trivy, EKS activé
 $ trivy config --severity HIGH,CRITICAL --exit-code 1 --tf-vars terraform/environments/dev/example.tfvars .   (lignes Terraform)
 │ terraform/environments/dev                                                    │ terraform  │         0         │
+│ terraform/modules/eks/main.tf                                                 │ terraform  │         0         │
 │ terraform/modules/vpc/main.tf                                                 │ terraform  │         0         │
 rc=0
 
 Sans --tf-vars, le module EKS n'a aucune ressource : Trivy ne le regardait pas et réussissait quand même.
 
-## 4. Les contrôles attrapent-ils une erreur ? (copies modifiées, hors du dépôt)
+## 4. Les contrôles attrapent-ils une erreur ? (copies modifiées de la première version du module, hors du dépôt)
 API d'EKS publique par défaut -> terraform test :
   run "default_has_no_eks"... pass
   run "eks_is_private_by_default"... fail
