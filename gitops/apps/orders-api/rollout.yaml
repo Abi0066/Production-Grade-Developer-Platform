@@ -69,9 +69,9 @@ spec:
               containerPort: 3000
           env:
             - name: APP_VERSION
-              value: "v2"
+              value: "v3"
             - name: FAIL_RATE
-              value: "0"
+              value: "100"
             - name: APP_ENV
               value: "demo"
             # Routes POST /chaos/crash et /chaos/leak, appelées par
