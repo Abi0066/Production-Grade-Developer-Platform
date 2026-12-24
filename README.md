@@ -58,7 +58,7 @@ git clone https://github.com/Abi0066/Production-Grade-Developer-Platform.git
 cd Production-Grade-Developer-Platform
 make setup   # installs kind and kubectl in ~/.local/bin, without root
 make up      # creates the cluster, then Argo CD deploys everything from Git
-make demo    # the story above, about 5 minutes
+make demo    # the story above, about 4 minutes
 ```
 
 `~/.local/bin` must be in your `PATH`. The first `make up` downloads the images and the LLM: allow up to 25 minutes. If the inotify limits are too low, it stops and prints the commands to run as root.

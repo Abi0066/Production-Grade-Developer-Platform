@@ -1,0 +1,141 @@
+# Phase 9 — la vitrine : `make demo`, et la plateforme montée depuis un clone neuf
+# Capturé le 2026-12-24 sur Fedora, Podman sans root, kind (3 nœuds), LLM sur le processeur.
+#
+# Résumé :
+#   - Clone neuf, sans la clé du propriétaire : `make up` donne 11 applications sur 11 Synced et Healthy en
+#     11 min 51 s, puis `make demo` réussit (section 1).
+#   - `make demo` : v3 retirée après 3 mesures à 0 %, 840 requêtes sur 7 500 en échec, aucune servie par v2,
+#     panne expliquée, retour à v2, en 3 min 20 s (section 2).
+#   - Démo interrompue par deux Ctrl-C en plein canary : retour à v2, k6 arrêté (section 3).
+#
+# Limites :
+#   - Ce n'est pas une machine vierge : kind et kubectl étaient installés, et les images déjà dans Podman. Le
+#     modèle du LLM (environ 5 Go) a été retéléchargé. La durée d'un tout premier `make up` n'est pas mesurée.
+#   - La section 1 a tourné sur le commit ae490be. Les corrections issues de la relecture (c6eb4ae) ont été
+#     testées sur le même cluster : `make up` relancé dessus, puis les sections 2 à 4.
+#   - Le LLM muet n'a pas été provoqué sur le cluster : seule la condition du script a été testée, avec trois
+#     réponses fabriquées.
+
+## 1. Clone neuf, sans clé de scellement
+$ make down && make setup && make up      (sorties d'attente retirées)
+[up] Pas de clé de scellement dans <dossier vide> : mode visiteur.
+[up] Des Secrets aléatoires sont créés dans ce cluster, à la place de ceux de Git.
+[up] Installation d'Argo CD v3.6.2...
+[up] Application racine : révision 'phase-9-showcase' de Git.
+[up] Attente des applications Argo CD (Synced + Healthy, jusqu'à 25 min)...
+NAME               SYNC STATUS   HEALTH STATUS
+aiops              Synced        Healthy
+argo-rollouts      Synced        Healthy
+envoy-gateway      Synced        Healthy
+gateway            Synced        Healthy
+kyverno            Synced        Healthy
+kyverno-policies   Synced        Healthy
+log-collector      Synced        Healthy
+observability      Synced        Healthy
+orders-api         Synced        Healthy
+root               Synced        Healthy
+sealed-secrets     Synced        Healthy
+
+$ make demo                               (réussi ; puis, 80 s après la fin)
+NAME               SYNC STATUS   HEALTH STATUS
+aiops              Synced        Healthy
+argo-rollouts      Synced        Healthy
+envoy-gateway      Synced        Healthy
+gateway            Synced        Healthy
+kyverno            Synced        Healthy
+kyverno-policies   Synced        Healthy
+log-collector      Synced        Healthy
+observability      Synced        Healthy
+orders-api         Synced        Healthy
+root               Synced        Healthy
+sealed-secrets     Synced        Healthy
+{"phase":"Healthy","env":["v2","0"]}
+No resources found
+N                     CREE
+aiops-grafana-admin   2026-12-24T19:41:30Z
+aiops-webhook-token   2026-12-24T19:41:30Z
+(`No resources found` : aucun SealedSecret ; les deux Secrets sont ceux créés par `make up`.)
+
+## 2. make demo, scripts corrigés (la source du GIF et de la vidéo)
+$ make demo
+1. A broken release arrives through Git
+v2 serves all the traffic. Only two lines change in Git:
+   - value: "v2"
+   + value: "v3"
+   - value: "0"
+   + value: "100"
+20:54:47  Argo CD now follows commit 601c77c (demo/broken-release)
+
+2. The canary limits the damage, then withdraws v3
+50 requests/s from k6 during the release. v3 must answer 95 % of them correctly.
+20:54:58  v3 receives 20 % of the traffic
+20:55:43    measured success rate of v3: 0 %   failed
+20:56:02    measured success rate of v3: 0 %   failed
+20:56:23    measured success rate of v3: 0 %   failed
+20:56:23  v3 withdrawn by Argo Rollouts: v2 serves all the traffic again
+   Users: 840 of 7500 requests failed (11.2 %), 0 of them answered by v2
+
+3. The agent explains the incident
+Prometheus alert -> Alertmanager -> agent. The local LLM runs on the CPU: about a minute.
+20:57:18  alert OrdersApiRolloutAborted is firing
+20:58:05  analysis received
+
+   Verdict, decided by code: CanaryAnalysisFailed
+   metric    success-rate = 0 %, required result[0] >= 0.95
+   commit    601c77c
+   log line  GET /api/orders -> 500  (loki, trace 1a73476675106601)
+
+   Explanation, written by the LLM (in French):
+   La cause racine de l'incident est que le canary v3 a été retiré par Argo Rollouts en 
+   raison d'une métrique success-rate de 0.0 %, qui est inférieure au seuil exigé de 95.0 
+   %. La preuve déterminante est que l'AnalysisRun a évalué la métrique success-rate à 0.0 
+   % et a échoué car le nombre d'échecs (3) dépasse la limite d'échecs (2). L'action 
+   corrective recommandée est de corriger la version dans Git (revert du commit 601c77c ou 
+   nouveau commit), puis de laisser Argo CD synchroniser.  
+
+4. Argo CD goes back to the good release
+20:58:07  orders-api: v2, Synced, Healthy
+
+Contained, withdrawn and explained without manual repair, in 3 min 20 s.
+
+(60 s après la fin)
+NAME               SYNC STATUS   HEALTH STATUS
+aiops              Synced        Healthy
+argo-rollouts      Synced        Healthy
+envoy-gateway      Synced        Healthy
+gateway            Synced        Healthy
+kyverno            Synced        Healthy
+kyverno-policies   Synced        Healthy
+log-collector      Synced        Healthy
+observability      Synced        Healthy
+orders-api         Synced        Healthy
+root               Synced        Healthy
+sealed-secrets     Synced        Healthy
+{"phase":"Healthy","env":["v2","0"]}
+
+## 3. Interruption : deux Ctrl-C pendant que v3 reçoit 20 % du trafic
+$ make demo
+1. A broken release arrives through Git
+v2 serves all the traffic. Only two lines change in Git:
+   - value: "v2"
+   + value: "v3"
+   - value: "0"
+   + value: "100"
+21:00:35  Argo CD now follows commit 601c77c (demo/broken-release)
+
+2. The canary limits the damage, then withdraws v3
+50 requests/s from k6 during the release. v3 must answer 95 % of them correctly.
+21:00:46  v3 receives 20 % of the traffic
+
+rc 130
+
+(20 s après)
+["root","phase-9-showcase",{"prune":true,"selfHeal":true},"Synced","Healthy"]
+["orders-api","phase-9-showcase",{"prune":true,"selfHeal":true},"Synced","Healthy"]
+["Healthy","v2"]
+conteneurs k6 restants : aucun
+
+## 4. Un cluster « visiteur » refuse la clé du propriétaire
+$ make up
+[up] Ce cluster a été créé en mode visiteur : make down, puis make up.
+make: *** [Makefile:44: up] Error 1
