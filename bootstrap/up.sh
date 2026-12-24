@@ -6,7 +6,8 @@
 #    déjà présentes sur l'hôte.
 # 2. Charge la clé de scellement de Sealed Secrets (hors du dépôt) : le
 #    contrôleur, installé ensuite par Argo CD, déchiffre les SealedSecrets
-#    de Git avec elle.
+#    de Git avec elle. Sans clé (clone neuf), mode visiteur : Secrets
+#    aléatoires créés dans le cluster, rien à forker ni à committer.
 # 3. Installe Argo CD, version épinglée, manifest vérifié par SHA-256, et
 #    ajoute ses règles de santé (bootstrap/argocd-cm-patch.yaml).
 # 4. Applique l'application racine (gitops/root-app.yaml) : Argo CD déploie
@@ -55,19 +56,20 @@ check_inotify() {
 }
 
 # ---------------------------------------------------------------------------
-# 2. Clé de scellement
+# 2. Clé de scellement, ou mode visiteur
 # ---------------------------------------------------------------------------
 # La clé privée vit dans $SEALING_KEY_DIR (0700/0600), jamais dans Git. Elle
 # entre dans kube-system avec le label que le contrôleur Sealed Secrets lit au
 # démarrage. Son contenu passe par un tube, sans être affiché.
 load_sealing_key() {
     local key="$SEALING_KEY_DIR/tls.key" crt="$SEALING_KEY_DIR/tls.crt"
-    if [[ ! -f "$key" || ! -f "$crt" ]]; then
-        warn "Clé de scellement absente : $SEALING_KEY_DIR"
-        warn "Restaurer sa sauvegarde, ou repartir d'une nouvelle clé :"
-        warn "    NEW_KEY=1 make seal-secrets   puis committer et pousser"
-        die "Arrêt : sans cette clé, les SealedSecrets de Git ne se déchiffrent pas."
+    if [[ ! -e "$key" && ! -e "$crt" ]]; then
+        VISITOR=1
+        create_visitor_secrets
+        return 0
     fi
+    [[ -f "$key" && -f "$crt" ]] ||
+        die "Clé de scellement incomplète dans $SEALING_KEY_DIR : restaurer sa sauvegarde."
     local local_fp repo_fp
     local_fp="$(pubkey_fingerprint "$crt")"
     repo_fp="$(pubkey_fingerprint "$SEALING_CERT")"
@@ -83,6 +85,26 @@ load_sealing_key() {
         --cert="$crt" --key="$key" --dry-run=client -o yaml |
         k label --local -f - sealedsecrets.bitnami.com/sealed-secrets-key=active -o yaml |
         k create -f - >/dev/null
+}
+
+# Mode visiteur : seul le propriétaire du dépôt sait déchiffrer les
+# SealedSecrets de Git. Un clone neuf reçoit donc des Secrets aléatoires, créés
+# directement dans son cluster, et apply_root_app retire les SealedSecrets de
+# ce qu'Argo CD déploie. Les valeurs passent par un tube, sans être affichées.
+VISITOR=0
+create_visitor_secrets() {
+    local entry name field
+    warn "Pas de clé de scellement dans $SEALING_KEY_DIR : mode visiteur."
+    warn "Des Secrets aléatoires sont créés dans ce cluster, à la place de ceux de Git."
+    k apply -f gitops/observability/namespace.yaml >/dev/null
+    for entry in "${PLATFORM_SECRETS[@]}"; do
+        read -r name field _ <<<"$entry"
+        if k -n "$NAMESPACE" get secret "$name" >/dev/null 2>&1; then
+            continue
+        fi
+        openssl rand -hex 32 | tr -d '\n' |
+            k -n "$NAMESPACE" create secret generic "$name" --from-file="$field=/dev/stdin" >/dev/null
+    done
 }
 
 # ---------------------------------------------------------------------------
@@ -125,7 +147,12 @@ install_argocd() {
 # révision de Git.
 apply_root_app() {
     log "Application racine : révision '${GITOPS_REVISION}' de Git."
-    sed "s|__GITOPS_REVISION__|${GITOPS_REVISION}|g" gitops/root-app.yaml | k apply -f - >/dev/null
+    sed "s|__GITOPS_REVISION__|${GITOPS_REVISION}|g" gitops/root-app.yaml |
+        if ((VISITOR)); then
+            k patch --local -f - --type json --patch-file bootstrap/visitor-patch.yaml -o yaml
+        else
+            cat
+        fi | k apply -f - >/dev/null
 }
 
 # Attend que toutes les applications soient Synced et Healthy. Au premier

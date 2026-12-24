@@ -60,6 +60,13 @@ K6_IMAGE="docker.io/grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8
 SEALING_KEY_DIR="${SEALING_KEY_DIR:-$HOME/.config/production-grade-platform/sealed-secrets}"
 SEALING_CERT="$REPO_ROOT/bootstrap/sealing-cert.crt"
 
+# Secrets du projet : nom, et clé lue par ses consommateurs. Scellés dans Git
+# par scripts/seal-secrets.sh, ou créés par up.sh en mode visiteur.
+PLATFORM_SECRETS=(
+    "aiops-webhook-token token"      # Alertmanager -> agent (en-tête Bearer)
+    "aiops-grafana-admin password"   # compte admin de Grafana
+)
+
 # Empreinte SHA-256 de la clé publique d'un certificat : compare deux
 # certificats sans rien afficher de secret.
 # Échoue (au lieu de hacher une entrée vide) si le certificat est illisible.
