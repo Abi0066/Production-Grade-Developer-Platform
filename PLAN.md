@@ -116,6 +116,7 @@ Dix phases, dans un ordre où chacune laisse une plateforme qui fonctionne. Les 
 7. **Le zéro downtime prouvé**
    - À faire : un test de charge k6 à débit constant pendant une montée de version saine et pendant le drain d'un nœud ; ajouter un PodDisruptionBudget et répartir les pods sur les nœuds.
    - Fini quand : le rapport k6 montre zéro requête en échec pendant la montée de v2 et pendant le drain. Pour v3, il mesure la part d'erreurs que le canary a laissé passer.
+   - Écart (2026-12-24) : un PodDisruptionBudget sur orders-api ne suffisait pas. Envoy et l'admission de Kyverno, en réplica unique, coupaient le service pendant un drain ; ils passent à deux réplicas. Le webhook de Kyverno reste en `failurePolicy: Fail`.
 8. **L'infrastructure as code vérifiée**
    - À faire : `terraform fmt`, `validate`, tflint et un scan de configuration en CI, puis un module EKS optionnel à côté du VPC. Aucun `apply` sans accord explicite, car il coûte de l'argent.
    - Fini quand : le `terraform plan` passe en CI ; si le coût est accepté, la même démo tourne sur EKS puis tout est détruit.
