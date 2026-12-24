@@ -14,6 +14,7 @@
 #   modules Terraform          -> terraform fmt + validate
 #   Dockerfiles, IaC, manifests -> trivy config (durcissement)
 #   secrets en clair            -> trivy fs --scanners secret
+#   test de charge             -> k6 inspect
 #   workflows GitHub Actions   -> actionlint
 #
 # Chaque outil tourne dans un conteneur, à une version épinglée : rien à
@@ -179,6 +180,9 @@ check "trivy config" run --entrypoint trivy "$TRIVY_IMAGE" config \
 # (Secrets créés à l'amorçage, puis Sealed Secrets).
 check "trivy fs (secrets)" run --entrypoint trivy "$TRIVY_IMAGE" fs \
     --scanners secret --exit-code 1 -q .
+
+# k6 inspect charge le test de charge sans l'exécuter : syntaxe, scénario, seuils.
+check "k6 inspect" run "$K6_IMAGE" inspect tests/k6/zero-downtime.js
 
 # actionlint vérifie la syntaxe des workflows, les expressions ${{ }} et,
 # avec le shellcheck embarqué dans l'image, les scripts des étapes `run:`.
