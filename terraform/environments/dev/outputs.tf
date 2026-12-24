@@ -12,3 +12,8 @@ output "public_subnets" {
   description = "Sous-réseaux publics du VPC dev"
   value       = module.vpc.public_subnet_ids
 }
+
+output "eks_cluster_name" {
+  description = "Nom du cluster EKS, null s'il n'est pas activé"
+  value       = one(module.eks[*].cluster_name)
+}

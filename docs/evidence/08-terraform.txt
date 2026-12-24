@@ -1,0 +1,86 @@
+# Phase 8 — Terraform vérifié : fmt, validate, plan simulé, tflint, Trivy, et un module EKS optionnel
+# Capturé le 2026-12-24 sur Fedora, avec les images et les commandes de scripts/validate.sh (que lance la CI).
+#
+# Résumé :
+#   - Le plan se construit : 17 ressources par défaut (VPC), 28 avec enable_eks = true.
+#   - EKS est désactivé par défaut. Activé, son API est privée, et ouvrir l'API à 0.0.0.0/0 est refusé.
+#   - Les contrôles attrapent des erreurs introduites exprès (section 4).
+#   - Rien n'a été créé sur AWS : aucun `terraform apply`, aucun compte, aucun coût.
+#
+# Limites :
+#   - Le plan est fait contre un AWS simulé (mock_provider). Il vérifie ce code, pas ce que seul AWS sait : quotas,
+#     droits IAM, versions de Kubernetes et types d'instance disponibles dans la région. Le module EKS n'a jamais
+#     été appliqué.
+#   - Trivy ne bloque que sur HIGH et CRITICAL. L'essai de la section 4 désactivait aussi le chiffrement du disque
+#     des nœuds : Trivy ne l'a pas signalé à ce niveau.
+#   - tflint tourne avec ses règles Terraform intégrées, sans le greffon AWS.
+#
+# Sorties filtrées : les plans complets font plusieurs centaines de lignes.
+
+## 1. fmt, validate et plan simulé
+$ terraform fmt -check -recursive terraform && terraform validate && terraform test -verbose   (extrait)
+fmt OK
+Success! The configuration is valid.
+  run "default_has_no_eks"... pass
+Plan: 17 to add, 0 to change, 0 to destroy.
+  run "eks_is_private_by_default"... pass
+Plan: 28 to add, 0 to change, 0 to destroy.
+  run "eks_public_for_named_addresses"... pass
+Plan: 28 to add, 0 to change, 0 to destroy.
+  run "eks_refuses_the_whole_internet"... pass
+Plan: 25 to add, 0 to change, 0 to destroy.
+  on tests/plan.tftest.hcl line 64, in run "eks_refuses_the_whole_internet":
+Success! 4 passed, 0 failed.
+rc=0
+
+Le plan « 25 to add » et une erreur « Invalid value for variable » appartiennent au cas 0.0.0.0/0, où l'échec est attendu.
+
+$ ressources du module EKS dans le plan
+  # module.eks[0].aws_eks_addon.vpc_cni will be created
+  # module.eks[0].aws_eks_cluster.main will be created
+  # module.eks[0].aws_eks_node_group.main will be created
+  # module.eks[0].aws_iam_role.cluster will be created
+  # module.eks[0].aws_iam_role.node will be created
+  # module.eks[0].aws_iam_role_policy_attachment.cluster will be created
+  # module.eks[0].aws_iam_role_policy_attachment.node["AmazonEC2ContainerRegistryPullOnly"] will be created
+  # module.eks[0].aws_iam_role_policy_attachment.node["AmazonEKS_CNI_Policy"] will be created
+  # module.eks[0].aws_iam_role_policy_attachment.node["AmazonEKSWorkerNodePolicy"] will be created
+  # module.eks[0].aws_kms_key.secrets will be created
+  # module.eks[0].aws_launch_template.node will be created
+
+## 2. tflint
+$ tflint --recursive
+rc=0
+
+## 3. Trivy, EKS activé
+$ trivy config --severity HIGH,CRITICAL --exit-code 1 --tf-vars terraform/environments/dev/example.tfvars .   (lignes Terraform)
+│ terraform/environments/dev                                                    │ terraform  │         0         │
+│ terraform/modules/vpc/main.tf                                                 │ terraform  │         0         │
+rc=0
+
+Sans --tf-vars, le module EKS n'a aucune ressource : Trivy ne le regardait pas et réussissait quand même.
+
+## 4. Les contrôles attrapent-ils une erreur ? (copies modifiées, hors du dépôt)
+API d'EKS publique par défaut -> terraform test :
+  run "default_has_no_eks"... pass
+  run "eks_is_private_by_default"... fail
+Error: Test assertion failed
+  on tests/plan.tftest.hcl line 38, in run "eks_is_private_by_default":
+  run "eks_public_for_named_addresses"... pass
+  run "eks_refuses_the_whole_internet"... pass
+Failure! 3 passed, 1 failed.
+rc=1 (attendu 1)
+
+IMDSv1 autorisé sur les nœuds -> trivy config :
+│ modules/eks/main.tf │ terraform │         1         │
+modules/eks/main.tf (terraform)
+Failures: 1 (HIGH: 1, CRITICAL: 0)
+AWS-0130 (HIGH): Launch template does not require IMDS access to require a token
+ modules/eks/main.tf:111
+   via modules/eks/main.tf:109-113 (metadata_options)
+    via modules/eks/main.tf:104-123 (aws_launch_template.node)
+rc=1 (attendu 1)
+
+Variable déclarée mais inutilisée -> tflint :
+Warning: [Fixable] variable "inutile" is declared but not used (terraform_unused_declarations)
+rc=2 (attendu 2)
