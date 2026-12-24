@@ -2,7 +2,7 @@
 
 [Version française](README.fr.md)
 
-A Kubernetes platform where a broken release withdraws itself and an AI agent explains why. Everything in the cluster comes from Git, and every claim below links to raw command output.
+A Kubernetes platform where a broken release withdraws itself and an AI agent explains why. Argo CD deploys it all from Git, and the measured results link to raw command output.
 
 ![make demo: a broken v3 is released, limited to 20 % of the traffic, withdrawn, then explained by the agent](docs/media/demo.gif)
 
@@ -87,7 +87,7 @@ make demo    # the story above, about 5 minutes
 ## Problems worth telling
 
 - **An analysis that called a dead release healthy.** Wrapping the whole Prometheus query in `or vector(1)` protects a cold start. But when every request fails there is no 2xx series, so the ratio is empty and the fallback answers 100 %. The success count now falls back to 0 before the division.
-- **A security control that caused the outage.** Kyverno refuses every pod when it cannot answer. With one replica, draining its node also blocked the gateway from restarting elsewhere: 85 % of requests lost. The refusal stays, since it keeps unsigned images out. Kyverno became redundant instead.
+- **A security control that caused the outage.** Kyverno refuses every pod when it cannot answer. Kyverno and the gateway each had one replica, on the drained node: the gateway stopped, and nothing could start it elsewhere. 85 % of requests were lost. The refusal stays, since it keeps unsigned images out. Both became redundant instead.
 - **Requests lost by a clean shutdown.** A stopping pod closed its port before Envoy knew it was leaving. A 10-second `preStop` pause lets Envoy learn first.
 - **Checks that passed without checking.** Trivy found nothing in the EKS module because the module was disabled, and an upgrade test could succeed without deploying anything. Both now fail when they should.
 - **An LLM that forgets the evidence.** The local model left out the log line it was asked to quote. The code now adds it.
@@ -103,6 +103,6 @@ make demo    # the story above, about 5 minutes
 
 `gitops/` is the desired state, `agent/` the AIOps agent, `terraform/` the AWS part, `bootstrap/` the only manual step, `scripts/` the demos and tests, `docs/evidence/` the proofs. The demo application lives in [orders-api](https://github.com/Abi0066/orders-api). History: [CHANGELOG.md](CHANGELOG.md). Plan and decisions, in French: [PLAN.md](PLAN.md).
 
-To run your own fork, replace the repository URL in `gitops/`, then create your sealing key with `NEW_KEY=1 make seal-secrets` (needs `kubeseal`), commit and push. Back up `~/.config/production-grade-platform/sealed-secrets/`: without that key, the Secrets in Git cannot be decrypted.
+To run your own fork, replace the repository URL in `gitops/`, then create your sealing key with `NEW_KEY=1 make seal-secrets` (needs `kubeseal`), commit and push. If a cluster is already running without a key, run `make down` first. Back up `~/.config/production-grade-platform/sealed-secrets/`: without that key, the Secrets in Git cannot be decrypted.
 
 License: [MIT](LICENSE)

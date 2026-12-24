@@ -76,6 +76,12 @@ load_sealing_key() {
     if [[ "$local_fp" != "$repo_fp" ]]; then
         die "La clé de $SEALING_KEY_DIR ne correspond pas à bootstrap/sealing-cert.crt."
     fi
+    # Un Secret sans SealedSecret propriétaire vient du mode visiteur : le
+    # contrôleur refuserait de le remplacer.
+    if [[ "$(k -n "$NAMESPACE" get secret aiops-grafana-admin --ignore-not-found \
+        -o jsonpath='{.metadata.name}:{.metadata.ownerReferences[0].kind}')" == "aiops-grafana-admin:" ]]; then
+        die "Ce cluster a été créé en mode visiteur : make down, puis make up."
+    fi
     if k -n kube-system get secret sealed-secrets-key-platform >/dev/null 2>&1; then
         log "Clé de scellement déjà dans le cluster."
         return 0
@@ -96,6 +102,9 @@ create_visitor_secrets() {
     local entry name field
     warn "Pas de clé de scellement dans $SEALING_KEY_DIR : mode visiteur."
     warn "Des Secrets aléatoires sont créés dans ce cluster, à la place de ceux de Git."
+    if k -n kube-system get secret sealed-secrets-key-platform >/dev/null 2>&1; then
+        die "Ce cluster utilise une clé de scellement : la restaurer, ou make down avant le mode visiteur."
+    fi
     k apply -f gitops/observability/namespace.yaml >/dev/null
     for entry in "${PLATFORM_SECRETS[@]}"; do
         read -r name field _ <<<"$entry"

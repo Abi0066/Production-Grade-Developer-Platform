@@ -20,7 +20,8 @@ fi
 # k6 écrit un avertissement par requête en échec : le résumé les compte déjà, on
 # les retire de la sortie. Le code de k6 est conservé (pipefail).
 # --network host : la passerelle n'écoute que sur le 127.0.0.1 de l'hôte.
-"$RUNTIME" run --rm --network host --security-opt label=disable \
+# K6_NAME : nom du conteneur, pour pouvoir l'arrêter (scripts/demo-canary.sh).
+"$RUNTIME" run --rm ${K6_NAME:+--name "$K6_NAME"} --network host --security-opt label=disable \
     --cap-drop ALL --read-only \
     -v "$REPO_ROOT/tests/k6:/tests:ro" \
     -e RATE="${RATE:-50}" -e DURATION="${DURATION:-90s}" \

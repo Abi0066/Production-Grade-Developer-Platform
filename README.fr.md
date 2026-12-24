@@ -2,7 +2,7 @@
 
 [English version](README.md)
 
-Une plateforme Kubernetes où une version cassée se retire toute seule, et où un agent IA explique pourquoi. Tout ce qui tourne dans le cluster vient de Git, et chaque affirmation ci-dessous renvoie à une sortie de commande brute.
+Une plateforme Kubernetes où une version cassée se retire toute seule, et où un agent IA explique pourquoi. Argo CD déploie tout depuis Git, et les résultats mesurés renvoient à des sorties de commandes brutes.
 
 ![make demo : une v3 cassée est publiée, limitée à 20 % du trafic, retirée, puis expliquée par l'agent](docs/media/demo.gif)
 
@@ -87,7 +87,7 @@ make demo    # l'histoire ci-dessus, environ 5 minutes
 ## Pièges résolus
 
 - **Une analyse qui jugeait saine une version morte.** Entourer toute la requête Prometheus d'un `or vector(1)` protège le démarrage à froid. Mais quand toutes les requêtes échouent, il n'y a aucune série 2xx : le ratio est vide et le repli répond 100 %. Le nombre de succès retombe maintenant à 0 avant la division.
-- **Un contrôle de sécurité qui causait la panne.** Kyverno refuse tout pod quand il ne peut pas répondre. Avec un seul réplica, vider son nœud empêchait aussi la passerelle de redémarrer ailleurs : 85 % de requêtes perdues. Le refus reste, car il bloque les images non signées. C'est Kyverno qui est devenu redondant.
+- **Un contrôle de sécurité qui causait la panne.** Kyverno refuse tout pod quand il ne peut pas répondre. Kyverno et la passerelle n'avaient qu'un réplica chacun, sur le nœud vidé : la passerelle s'arrêtait, et rien ne pouvait la relancer ailleurs. 85 % des requêtes étaient perdues. Le refus reste, car il bloque les images non signées. Ce sont eux deux qui sont devenus redondants.
 - **Des requêtes perdues par un arrêt propre.** Un pod en cours d'arrêt fermait son port avant qu'Envoy ne sache qu'il partait. Une pause `preStop` de 10 secondes laisse à Envoy le temps de l'apprendre.
 - **Des contrôles qui réussissaient sans rien contrôler.** Trivy ne trouvait rien dans le module EKS parce que le module était désactivé, et un test de montée de version pouvait réussir sans rien déployer. Les deux échouent maintenant quand il le faut.
 - **Un LLM qui oublie la preuve.** Le modèle local omettait la ligne de log qu'on lui demandait de citer. Le code l'ajoute désormais.
@@ -103,6 +103,6 @@ make demo    # l'histoire ci-dessus, environ 5 minutes
 
 `gitops/` contient l'état désiré, `agent/` l'agent AIOps, `terraform/` la partie AWS, `bootstrap/` le seul geste manuel, `scripts/` les démos et les tests, `docs/evidence/` les preuves. L'application de démo est dans [orders-api](https://github.com/Abi0066/orders-api). Historique, en anglais : [CHANGELOG.md](CHANGELOG.md). Plan et décisions : [PLAN.md](PLAN.md).
 
-Pour faire tourner votre fork, remplacez l'URL du dépôt dans `gitops/`, puis créez votre clé de scellement avec `NEW_KEY=1 make seal-secrets` (demande `kubeseal`), committez et poussez. Sauvegardez `~/.config/production-grade-platform/sealed-secrets/` : sans cette clé, les Secrets de Git ne se déchiffrent plus.
+Pour faire tourner votre fork, remplacez l'URL du dépôt dans `gitops/`, puis créez votre clé de scellement avec `NEW_KEY=1 make seal-secrets` (demande `kubeseal`), committez et poussez. Si un cluster tourne déjà sans clé, lancez d'abord `make down`. Sauvegardez `~/.config/production-grade-platform/sealed-secrets/` : sans cette clé, les Secrets de Git ne se déchiffrent plus.
 
 Licence : [MIT](LICENSE)

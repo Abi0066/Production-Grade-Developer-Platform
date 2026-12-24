@@ -19,6 +19,7 @@ set -euo pipefail
 # shellcheck source=bootstrap/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib.sh"
 cd "$REPO_ROOT"
+detect_runtime
 
 DEMO_BRANCH="${DEMO_BRANCH:-demo/broken-release}"
 APP_DIR=gitops/apps/orders-api
@@ -65,6 +66,8 @@ for tool in git jq curl python3 kubectl; do
 done
 cluster_ready=$("${K[@]}" -n argocd get application root -o name 2>/dev/null || true)
 [[ -n "$cluster_ready" ]] || die "The platform is not running. Start it with: make up"
+AUTOMATED=$("${K[@]}" -n argocd get application root -o json | jq -c '.spec.syncPolicy.automated')
+[[ "$AUTOMATED" != null ]] || die "The root Application does not sync by itself (interrupted demo?). Run: make up"
 [[ "$(rollout | jq -r .status.phase)" == Healthy ]] || die "orders-api is not Healthy. See: make apps"
 for ((i = 0; i < 60; i++)); do
     alert_firing || break
@@ -73,8 +76,6 @@ for ((i = 0; i < 60; i++)); do
 done
 ! alert_firing || die "OrdersApiRolloutAborted is still firing."
 
-AUTOMATED=$("${K[@]}" -n argocd get application root -o json | jq -c '.spec.syncPolicy.automated')
-[[ "$AUTOMATED" != null ]] || die "The root Application does not sync by itself (interrupted demo?). Run: make up"
 REPO=$("${K[@]}" -n argocd get application root -o jsonpath='{.spec.source.repoURL}')
 TARGET=$("${K[@]}" -n argocd get application orders-api -o jsonpath='{.spec.source.targetRevision}')
 FOLLOWED=$("${K[@]}" -n argocd get application orders-api -o jsonpath='{.status.sync.revision}')
@@ -100,9 +101,11 @@ STABLE=$(awk '/name: APP_VERSION/ { getline; gsub(/"/, "", $2); print $2 }' "$tm
 # 1. Release
 # ---------------------------------------------------------------------------
 k6=""
+export K6_NAME="platform-demo-k6-$$"
 restore() {
-    trap - EXIT INT TERM
-    [[ -z "$k6" ]] || kill "$k6" 2>/dev/null || true
+    trap - EXIT
+    trap '' INT TERM # a second Ctrl-C must not interrupt the way back
+    [[ -z "$k6" ]] || "$RUNTIME" rm -f "$K6_NAME" >/dev/null 2>&1 || true
     follow_good_release || warn "Could not restore Argo CD. Run: make up"
     rm -r -- "$tmp"
 }
@@ -146,6 +149,9 @@ while ((SECONDS < 300)); do
         done
     fi
     if [[ "$phase" == Degraded ]]; then
+        # Withdrawn for another reason (Prometheus unreachable...) is not the story.
+        [[ "$("${K[@]}" -n orders get analysisrun "$run" -o json | jq -r '.status.metricResults[]? | select(.name == "success-rate") | .phase')" == Failed ]] \
+            || die "v3 was withdrawn, but not for its success rate: $(jq -r .status.message <<<"$r")"
         at "$(red "v3 withdrawn") by Argo Rollouts: $STABLE serves all the traffic again"
         aborted=1
         break
@@ -158,6 +164,7 @@ wait "$k6" || die "k6 failed: $(tail -n 3 "$tmp/k6")"
 k6=""
 total=$(awk -F': ' '/requêtes envoyées/ { split($2, a, " "); print a[1] }' "$tmp/k6")
 failed=$(awk -F': ' '/requêtes en échec/ { split($2, a, " "); print a[1] }' "$tmp/k6")
+[[ "$total" =~ ^[1-9][0-9]*$ && "$failed" =~ ^[0-9]+$ ]] || die "Unreadable k6 summary: $(tail -n 3 "$tmp/k6")"
 lost_stable=$(awk -v v="$STABLE" '$1 == "réponses" && $2 == v { print $(NF - 2) }' "$tmp/k6")
 echo "   Users: $failed of $total requests failed ($(awk -v f="$failed" -v t="$total" 'BEGIN { printf "%.1f", 100 * f / t }') %), ${lost_stable:-?} of them answered by $STABLE"
 
@@ -179,6 +186,9 @@ while ((SECONDS < deadline)); do
     sleep 3
 done
 [[ -n "$result" ]] || die "No analysis from the agent. See: make agent-logs"
+[[ "$(jq -r .verdict.code <<<"$result")" == CanaryAnalysisFailed ]] || die "Unexpected verdict: $(jq -r .verdict.code <<<"$result")"
+jq -e '.llm_ok and ((.analysis // "") != "")' <<<"$result" >/dev/null \
+    || die "The verdict arrived, but the LLM wrote no explanation. See: make agent-logs"
 at "analysis received"
 echo
 printf '\033[1m   Verdict, decided by code:\033[0m %s\n' "$(jq -r .verdict.code <<<"$result")"
@@ -207,7 +217,7 @@ for ((i = 0; i < 90; i++)); do
 done
 ((back)) || die "The platform is not back to ${FOLLOWED:0:7} yet. See: make apps"
 served=$(curl -fs -m 5 -o /dev/null -D - -H 'Host: orders.local' http://127.0.0.1:8080/api/orders \
-    | tr -d '\r' | awk 'tolower($1) == "x-app-version:" { print $2 }')
+    | tr -d '\r' | awk 'tolower($1) == "x-app-version:" { print $2 }' || true)
 [[ "$served" == "$STABLE" ]] || die "Expected $STABLE, got '${served:-no answer}'."
 at "orders-api: $(green "$served, Synced, Healthy")"
 printf '\n\033[1mContained, withdrawn and explained without manual repair, in %d min %02d s.\033[0m\n' $((SECONDS / 60)) $((SECONDS % 60))
