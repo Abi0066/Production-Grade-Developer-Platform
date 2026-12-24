@@ -104,7 +104,7 @@ echo "Contrôles sur la ligne ANALYSIS_RESULT (commit de la release : $REL) :"
 echo "$RESULT" | jq -r '"  verdict=\(.verdict.code)  version canary=\(.canary.canary_version)  citation.source=\(.loki_citation.source)  citation.trace_id=\(.loki_citation.trace_id)  traces en erreur=\(.error_traces | length)  citation_in_analysis=\(.citation_in_analysis)"'
 # The published text must hold the Loki line, quoted by the LLM
 # (citation_in_analysis=true) or appended by the code (attach_citation).
-echo "$RESULT" | jq -r '"  ligne de loki_citation présente dans le texte de l analyse : \(if .loki_citation then (.loki_citation.line | rtrimstr(" [...]")) as $l | (.analysis | contains($l)) else "pas de citation" end)"'
+echo "$RESULT" | jq -r '"  ligne de loki_citation présente dans le texte de l analyse : \(if .loki_citation then (.loki_citation.line | rtrimstr(" [...]")) as $l | ($l != "" and (.analysis | contains($l))) else "pas de citation" end)"'
 echo
 echo "Fin du texte de l'analyse (champ analysis de ANALYSIS_RESULT) :"
 echo "$RESULT" | jq -r '.analysis' | tail -4
