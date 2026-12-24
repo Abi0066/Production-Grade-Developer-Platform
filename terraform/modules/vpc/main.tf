@@ -45,6 +45,8 @@ resource "aws_subnet" "public" {
 
   tags = {
     Name = "${var.environment}-public-${data.aws_availability_zones.available.names[count.index]}"
+    # Lu par EKS pour placer les load balancers publics.
+    "kubernetes.io/role/elb" = "1"
   }
 }
 
@@ -58,6 +60,8 @@ resource "aws_subnet" "private" {
 
   tags = {
     Name = "${var.environment}-private-${data.aws_availability_zones.available.names[count.index]}"
+    # Lu par EKS pour placer les load balancers internes.
+    "kubernetes.io/role/internal-elb" = "1"
   }
 }
 

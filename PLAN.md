@@ -120,6 +120,7 @@ Dix phases, dans un ordre où chacune laisse une plateforme qui fonctionne. Les 
 8. **L'infrastructure as code vérifiée**
    - À faire : `terraform fmt`, `validate`, tflint et un scan de configuration en CI, puis un module EKS optionnel à côté du VPC. Aucun `apply` sans accord explicite, car il coûte de l'argent.
    - Fini quand : le `terraform plan` passe en CI ; si le coût est accepté, la même démo tourne sur EKS puis tout est détruit.
+   - Écart (2026-12-24) : le plan de la CI est fait contre un AWS simulé (`terraform test`, `mock_provider`), sans compte ni identifiants. Un plan réel et la démo sur EKS attendent un accord sur le coût.
 9. **La vitrine**
    - À faire : un README unique avec le schéma, un GIF de démo et tous les « pièges résolus » réunis ; un CHANGELOG ; le lien de chaque ancien dépôt vers la plateforme.
    - Fini quand : un clone neuf suffit à lancer `make up` puis `make demo`, en suivant seulement le README.

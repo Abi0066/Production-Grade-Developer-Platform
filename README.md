@@ -42,7 +42,7 @@ intervention manuelle.
 
 ## Statut
 
-Les phases 0 à 7 de [PLAN.md](PLAN.md) sont livrées. Chaque phase se termine par une preuve brute (sorties de commandes) rangée dans
+Les phases 0 à 8 de [PLAN.md](PLAN.md) sont livrées. Chaque phase se termine par une preuve brute (sorties de commandes) rangée dans
 [`docs/evidence/`](docs/evidence/).
 
 | Phase | Ce qui fonctionne | Preuve |
@@ -56,9 +56,9 @@ Les phases 0 à 7 de [PLAN.md](PLAN.md) sont livrées. Chaque phase se termine p
 | 5. Sécurité | Images de l'agent signées (cosign sans clé) et refusées par Kyverno sans signature ; Pod Security Standards « restricted » sur `aiops` et `orders` ; Secrets scellés dans Git (Sealed Secrets) ; NetworkPolicy en refus par défaut, appliquées par kindnet | [05a-signed-images.txt](docs/evidence/05a-signed-images.txt), [05b-pod-security-network.txt](docs/evidence/05b-pod-security-network.txt) |
 | 6. Observabilité | orders-api tracé sans changer son image (OpenTelemetry) ; traces dans Tempo, logs des pods dans Loki (gardés après suppression du pod), liés dans Grafana. Depuis l'alerte d'un canary en échec, l'agent trouve la trace d'une requête v3 en erreur et lit son log d'accès dans Loki ; le texte de l'analyse contient cette ligne, ajoutée par le code quand le LLM l'omet | [06a-telemetry-pipeline.txt](docs/evidence/06a-telemetry-pipeline.txt), [06b-agent-cites-loki.txt](docs/evidence/06b-agent-cites-loki.txt), [06c-analysis-quotes-loki.txt](docs/evidence/06c-analysis-quotes-loki.txt) |
 | 7. Zéro downtime | Sous 50 requêtes/s, vider l'un ou l'autre worker et monter de v1 à v2 ne perd aucune requête (k6) ; avant les correctifs, vider le nœud d'Envoy en perdait 85 %. Envoy et Kyverno redondants, PodDisruptionBudget, arrêt progressif. Une v3 cassée ne touche que les 20 % de trafic du canary, pendant 85 s | [07-zero-downtime.txt](docs/evidence/07-zero-downtime.txt) |
+| 8. Infrastructure as code | VPC et module EKS optionnel, désactivé par défaut ; en CI : `fmt`, `validate`, tflint, Trivy et un `terraform plan` contre un AWS simulé. Jamais appliqué sur AWS | [08-terraform.txt](docs/evidence/08-terraform.txt) |
 
-Restent les phases 8 et 9 : Terraform
-vérifié en CI, puis la vitrine. Ce README sera alors réécrit en
+Reste la phase 9 : la vitrine. Ce README sera alors réécrit en
 anglais et en français, avec un schéma et une démo.
 
 ### Lancer la plateforme

@@ -11,7 +11,8 @@
 #                                 l'API, clés en double), objets Argo CD et
 #                                 Argo Rollouts compris
 #   manifests tiers distants   -> empreinte SHA-256 (check-upstream-manifests.sh)
-#   modules Terraform          -> terraform fmt + validate
+#   modules Terraform          -> terraform fmt + validate + test (plan contre un
+#                                 AWS simulé, sans compte), tflint
 #   Dockerfiles, IaC, manifests -> trivy config (durcissement)
 #   secrets en clair            -> trivy fs --scanners secret
 #   test de charge             -> k6 inspect
@@ -38,6 +39,7 @@ HADOLINT_IMAGE="docker.io/hadolint/hadolint:v2.15.1"
 KUBECONFORM_IMAGE="ghcr.io/yannh/kubeconform:v0.8.0"
 KUSTOMIZE_IMAGE="registry.k8s.io/kustomize/kustomize:v5.8.2"
 TERRAFORM_IMAGE="docker.io/hashicorp/terraform:1.16.7"
+TFLINT_IMAGE="ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc"
 # Même version que dans infra-ci (scan des images).
 TRIVY_IMAGE="docker.io/aquasec/trivy:0.76.2"
 ACTIONLINT_IMAGE="docker.io/rhysd/actionlint:1.7.12"
@@ -156,22 +158,29 @@ check "manifests tiers (empreintes)" "$REPO_ROOT/scripts/check-upstream-manifest
 # terraform init écrit dans le répertoire (.terraform/) : on travaille sur
 # une copie, à l'intérieur du conteneur. init télécharge le provider AWS
 # (~100 Mo) ; -backend=false évite tout accès à un état distant.
+# terraform test construit le plan avec un AWS simulé (tests/plan.tftest.hcl) :
+# ni compte, ni identifiants, ni coût.
 check "terraform" run --entrypoint sh "$TERRAFORM_IMAGE" -c '
     set -e
     terraform fmt -check -recursive -diff terraform
     cp -r terraform /tmp/tf
     cd /tmp/tf/environments/dev
     terraform init -backend=false -input=false >/dev/null
-    terraform validate'
+    terraform validate
+    terraform test -no-color'
+
+check "tflint" run "$TFLINT_IMAGE" --recursive --no-color
 
 # Scan de configuration : Dockerfiles, Terraform et manifests Kubernetes.
 # Ce n'est pas un scan de vulnérabilités (celui-là tourne sur les images dans
 # infra-ci), c'est un scan de durcissement : conteneur privilégié, rootfs
 # inscriptible, subnet public, etc. Les exceptions justifiées sont dans
-# .trivyignore.yaml, avec une date d'expiration.
+# .trivyignore.yaml, avec une date d'expiration. --tf-vars active EKS : sans
+# lui, le module n'a aucune ressource et Trivy ne le regarde pas.
 check "trivy config" run --entrypoint trivy "$TRIVY_IMAGE" config \
     --severity HIGH,CRITICAL --exit-code 1 -q \
-    --ignorefile /src/.trivyignore.yaml .
+    --ignorefile /src/.trivyignore.yaml \
+    --tf-vars terraform/environments/dev/example.tfvars .
 
 # Scan de secrets (phase 5) : clés privées, jetons GitHub ou AWS, mots de
 # passe... dans l'arbre de travail (en CI : le checkout, donc les fichiers
