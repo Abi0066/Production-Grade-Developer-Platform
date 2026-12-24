@@ -14,5 +14,22 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - https://github.com/kyverno/kyverno/releases/download/v1.20.0/install.yaml
+  - pdb.yaml
 # SHA-256 du fichier au moment de l'audit :
 #   a93cbe980ce77142f6a5b2c0fdee72a2aaa7b1d0434116d2adbed1909dc9483e
+# Phase 7 : deux contrôleurs d'admission. Le webhook refuse tout pod quand
+# Kyverno ne répond pas (failurePolicy: Fail, voulu : une panne ne doit pas
+# laisser passer une image non signée). Avec un seul réplica, vider son nœud
+# interdisait donc de recréer Envoy et orders-api ailleurs. L'anti-affinité
+# entre nœuds est déjà dans le manifest officiel.
+patches:
+  - target:
+      kind: Deployment
+      name: kyverno-admission-controller
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: kyverno-admission-controller
+      spec:
+        replicas: 2

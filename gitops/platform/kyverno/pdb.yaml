@@ -1,0 +1,13 @@
+# Phase 7 : un drain n'évince qu'un contrôleur d'admission à la fois ; l'autre
+# continue de vérifier les signatures des pods recréés.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kyverno-admission-controller
+  namespace: kyverno
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: admission-controller
+      app.kubernetes.io/part-of: kyverno

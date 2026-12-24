@@ -17,3 +17,27 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - https://github.com/envoyproxy/gateway/releases/download/v1.10.0/install.yaml
+  - pdb.yaml
+# Phase 7 : deux contrôleurs. C'est lui qui annonce à Envoy les pods ajoutés ou
+# retirés (xDS). Pendant un drain, un contrôleur unique disparaît au moment où
+# les pods d'orders-api changent de nœud : Envoy garderait d'anciennes adresses.
+patches:
+  - target:
+      kind: Deployment
+      name: envoy-gateway
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: envoy-gateway
+      spec:
+        replicas: 2
+        template:
+          spec:
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: ScheduleAnyway
+                labelSelector:
+                  matchLabels:
+                    control-plane: envoy-gateway

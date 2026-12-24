@@ -77,7 +77,7 @@ spec:
           # Tag et digest signé : Kyverno vérifie la signature de ce digest
           # (mutateDigest n'a donc rien à réécrire, et Argo CD ne voit pas de
           # dérive sur le Deployment).
-          image: ghcr.io/abi0066/k8s-aiops-agent:sha-ceba1f0@sha256:25934ab77729f65daf4f59c9bdff273821c8666e1fb33ed27dfb44e64cd27c34
+          image: ghcr.io/abi0066/k8s-aiops-agent:sha-0b9aa49@sha256:413a6fb6989cfc64b2921d3f2985819a04888f080c03944ddca920bbb6a76641
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

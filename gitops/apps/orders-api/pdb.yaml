@@ -1,0 +1,17 @@
+# Phase 7 : pendant un drain, un seul pod d'orders-api est évincé à la fois, et
+# le suivant attend que son remplaçant soit prêt.
+#
+# maxUnavailable, pas minAvailable : le budget suit le nombre de réplicas du
+# Rollout (sous-ressource scale) sans être modifié avec lui.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orders-api
+  namespace: orders
+  labels:
+    app: orders-api
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: orders-api
