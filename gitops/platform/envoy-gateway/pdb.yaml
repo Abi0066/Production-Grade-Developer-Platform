@@ -1,0 +1,11 @@
+# Phase 7 : un drain n'évince qu'un contrôleur à la fois.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: envoy-gateway
+  namespace: envoy-gateway-system
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      control-plane: envoy-gateway

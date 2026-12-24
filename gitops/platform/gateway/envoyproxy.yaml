@@ -43,8 +43,20 @@ spec:
   provider:
     type: Kubernetes
     kubernetes:
+      # Phase 7 : deux proxys sur deux nœuds. Avec un seul, vider son nœud
+      # coupait tout le trafic, quel que soit l'état d'orders-api.
       envoyDeployment:
-        replicas: 1
+        replicas: 2
+        pod:
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  gateway.envoyproxy.io/owning-gateway-name: platform
+      envoyPDB:
+        maxUnavailable: 1
       envoyService:
         # Nom fixe : le générateur de charge et les scripts visent ce Service
         # (sans ce champ, Envoy Gateway dérive un nom avec un hash).

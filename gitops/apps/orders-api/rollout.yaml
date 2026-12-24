@@ -30,6 +30,20 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+      # Phase 7 : preStop (10 s) puis l'arrêt propre d'orders-api, qui se
+      # donne 10 s au plus. Le tout tient dans les 30 s.
+      terminationGracePeriodSeconds: 30
+      # Phase 7 : répartir chaque version entre les nœuds. ScheduleAnyway,
+      # pas DoNotSchedule : pendant un drain il ne reste qu'un worker, et les
+      # pods doivent pouvoir s'y replier.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: orders-api
+          matchLabelKeys: [rollouts-pod-template-hash]
       # Phase 6 : traces OpenTelemetry sans toucher au code d'orders-api (son
       # dépôt reste en lecture seule). Cet init container copie
       # l'auto-instrumentation Node.js officielle (celle qu'injecte
@@ -120,6 +134,15 @@ spec:
             initialDelaySeconds: 2
             periodSeconds: 3
             failureThreshold: 3
+          # Phase 7 : à l'arrêt, le pod sort des endpoints en même temps qu'il
+          # reçoit SIGTERM, et orders-api ferme aussitôt son port. Envoy peut
+          # alors lui envoyer encore des requêtes, perdues. Ces 10 s laissent
+          # à Envoy le temps d'apprendre le retrait. `sleep` est natif : pas
+          # besoin d'un shell dans l'image.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           livenessProbe:
             httpGet:
               path: /live
