@@ -22,6 +22,14 @@ log=$(mktemp)
 # Quoi qu'il arrive, le nœud revient en service.
 trap '$K uncordon "$NODE" >/dev/null 2>&1; rm -f -- "$out" "$log"' EXIT
 
+# Vider un nœud sans proxy ni orders-api réussirait sans rien prouver.
+for app in envoy-envoy-gateway-system-platform orders-api; do
+  if ! placement | awk -v n="$NODE" '$2 == n' | grep -q "^$app-"; then
+    echo "refusé : aucun pod $app sur $NODE, le test ne prouverait rien" >&2
+    exit 1
+  fi
+done
+./scripts/load-test.sh --pull || exit 1
 echo "Placement avant :"
 placement
 stamp "k6 démarre ($DURATION)"

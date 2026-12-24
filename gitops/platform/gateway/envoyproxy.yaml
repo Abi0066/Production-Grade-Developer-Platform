@@ -43,7 +43,7 @@ spec:
   provider:
     type: Kubernetes
     kubernetes:
-      # Phase 7 : deux proxys sur deux nœuds. Avec un seul, vider son nœud
+      # Phase 7 : deux proxys, de préférence sur deux nœuds. Avec un seul, vider son nœud
       # coupait tout le trafic, quel que soit l'état d'orders-api.
       envoyDeployment:
         replicas: 2

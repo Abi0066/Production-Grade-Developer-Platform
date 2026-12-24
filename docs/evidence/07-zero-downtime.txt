@@ -24,7 +24,7 @@
 # exposé (12:12:13 à 12:13:38), 847 requêtes en échec sur environ 4 250 envoyées, soit 20 % : le poids du canary.
 #
 # Limites :
-#   - Mesure n° 1 : une partie de la coupure vient du téléchargement de l'image d'Envoy sur l'autre nœud. La n° 2
+#   - Observations relevées pendant la capture, sans sortie conservée dans ce fichier. Mesure n° 1 : une partie de la coupure vient du téléchargement de l'image d'Envoy sur l'autre nœud. La n° 2
 #     est faite avec cette image en cache ; celles de Kyverno ne l'étaient pas toutes. Elle a démarré 76 s après la
 #     fin de la n° 1 : quelques requêtes ont échoué avant même le drain, sur des entrées conntrack (SYN_SENT, 120 s)
 #     laissées par la coupure précédente. La série « après » est partie sans aucune entrée de ce type.
@@ -32,7 +32,11 @@
 #     exemples de requêtes en échec. Les sections 3 à 6 sont les sorties complètes des scripts.
 #   - Un drain est un arrêt volontaire. La perte brutale d'un nœud n'est pas testée : un PodDisruptionBudget n'y
 #     change rien.
-#   - Après un drain, les pods restent regroupés sur l'autre worker jusqu'à la prochaine release.
+#   - Après un drain, les pods restent regroupés sur l'autre worker : orders-api jusqu'à sa prochaine release,
+#     Envoy et Kyverno jusqu'à leur prochain redéploiement.
+#   - Après cette capture, la relecture a ajouté des garde-fous à drain-test.sh et upgrade-test.sh (refus si le
+#     nœud ne porte ni Envoy ni orders-api, si la version est déjà en place ou n'a pas répondu). Ils ne changent
+#     pas la mesure ; ici, v2 a répondu 9 194 fois et v3 847 fois.
 #   - Le control-plane, unique, n'est pas vidé.
 
 ## 1. Avant : drain du nœud d'Envoy, images en cache (mesure n° 2)

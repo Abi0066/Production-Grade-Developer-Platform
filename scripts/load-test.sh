@@ -10,6 +10,13 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../bootstrap/lib.sh"
 detect_runtime
 
+# --pull : télécharge l'image si besoin, sans lancer la charge. Les tests de
+# drain et de release l'appellent d'abord, sinon la charge partirait en retard.
+if [[ "${1:-}" == "--pull" ]]; then
+    "$RUNTIME" image inspect "$K6_IMAGE" >/dev/null 2>&1 || "$RUNTIME" pull -q "$K6_IMAGE"
+    exit
+fi
+
 # k6 écrit un avertissement par requête en échec : le résumé les compte déjà, on
 # les retire de la sortie. Le code de k6 est conservé (pipefail).
 # --network host : la passerelle n'écoute que sur le 127.0.0.1 de l'hôte.

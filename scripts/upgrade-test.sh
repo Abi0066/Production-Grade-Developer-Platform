@@ -31,6 +31,20 @@ settled() {
     | jq -r '[.items[] | .metadata.labels["rollouts-pod-template-hash"]] | "\(length) \(unique | length)"')" = "5 1" ]
 }
 
+# Sans nouvelle version à déployer, le test réussirait sans rien prouver.
+MANIFEST=gitops/apps/orders-api/rollout.yaml
+if python3 scripts/render-version.py "$VERSION" "$FAIL_RATE" "$MANIFEST" | cmp -s - "$MANIFEST"; then
+  echo "refusé : $VERSION (échec $FAIL_RATE %) est déjà la version dans Git" >&2
+  exit 1
+fi
+if [ "$($K -n orders get rollout orders-api -o jsonpath='{.status.phase}')" != Healthy ]; then
+  echo "refusé : le Rollout n'est pas Healthy au départ" >&2
+  exit 1
+fi
+pod_hash() { $K -n orders get rollout orders-api -o jsonpath='{.status.currentPodHash}'; }
+before=$(pod_hash)
+./scripts/load-test.sh --pull || exit 1
+
 out=$(mktemp)
 trap 'rm -f -- "$out"' EXIT
 stamp "k6 démarre ($DURATION)"
@@ -38,12 +52,13 @@ stamp "k6 démarre ($DURATION)"
 k6=$!
 sleep 5
 ./scripts/bump-and-push.sh "$VERSION" "$FAIL_RATE" 2>&1 | grep -E '^(pushed|synced)'
+bump=${PIPESTATUS[0]}
 prev=""
 done_in_time=0
-while kill -0 "$k6" 2>/dev/null; do
+while [ "$bump" -eq 0 ] && kill -0 "$k6" 2>/dev/null; do
   cur=$(state)
   if [ "$cur" != "$prev" ]; then stamp "rollout : $cur"; prev=$cur; fi
-  if [ "${cur%% *}" = "$WANT" ] && settled; then
+  if [ "${cur%% *}" = "$WANT" ] && [ "$(pod_hash)" != "$before" ] && settled; then
     stamp "terminé ($WANT, anciens pods arrêtés), k6 encore actif"
     done_in_time=1
     break
@@ -58,8 +73,11 @@ if grep -q 'msg="KO ' "$out"; then
   grep -oE 'KO [^"]*' "$out" | sed -E 's/^KO [0-9-]+T([0-9:]{8})[^ ]* /\1  /' | sort | uniq -c | head -30
 fi
 grep -vE 'msg="KO |thresholds on metrics' "$out"
-if [ "$load" -ne 0 ] || [ "$done_in_time" -ne 1 ]; then
-  echo "RÉSULTAT : ÉCHEC (k6=$load, version en place pendant la charge=$done_in_time)"
+# La version testée doit avoir répondu à k6.
+answered=0
+if grep -qE "^ +réponses $VERSION " "$out"; then answered=1; fi
+if [ "$load" -ne 0 ] || [ "$bump" -ne 0 ] || [ "$done_in_time" -ne 1 ] || [ "$answered" -ne 1 ]; then
+  echo "RÉSULTAT : ÉCHEC (k6=$load, publication=$bump, terminé pendant la charge=$done_in_time, $VERSION a répondu=$answered)"
   exit 1
 fi
 if [ "$EXPECT_ZERO" = 1 ]; then
