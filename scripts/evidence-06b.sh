@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Captures the body of docs/evidence/06b-agent-cites-loki.txt: a v3 release that
+# Captures the body of docs/evidence/06b-agent-cites-loki.txt and
+# 06c-analysis-quotes-loki.txt: a v3 release that
 # fails every /api/orders request is aborted by the canary analysis, the alert
 # reaches the agent, and the agent's analysis cites the Envoy access log of a
 # failing v3 request, found in Loki through the error trace in Tempo.
@@ -101,6 +102,12 @@ RESULT=$(agent_result)
 TID=$(echo "$RESULT" | jq -r '.loki_citation.trace_id // empty')
 echo "Contrôles sur la ligne ANALYSIS_RESULT (commit de la release : $REL) :"
 echo "$RESULT" | jq -r '"  verdict=\(.verdict.code)  version canary=\(.canary.canary_version)  citation.source=\(.loki_citation.source)  citation.trace_id=\(.loki_citation.trace_id)  traces en erreur=\(.error_traces | length)  citation_in_analysis=\(.citation_in_analysis)"'
+# The published text must hold the Loki line, quoted by the LLM
+# (citation_in_analysis=true) or appended by the code (attach_citation).
+echo "$RESULT" | jq -r '"  ligne de loki_citation présente dans le texte de l analyse : \(if .loki_citation then (.loki_citation.line | rtrimstr(" [...]")) as $l | ($l != "" and (.analysis | contains($l))) else "pas de citation" end)"'
+echo
+echo "Fin du texte de l'analyse (champ analysis de ANALYSIS_RESULT) :"
+echo "$RESULT" | jq -r '.analysis' | tail -4
 echo
 
 sec "5. La trace citée : une requête v3 en erreur (Tempo)"

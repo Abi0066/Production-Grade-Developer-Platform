@@ -12,7 +12,8 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 # Mêmes correctifs que dans app/Dockerfile : libzstd1 (CVE-2026-124851) et
 # OpenSSL (CVE-2026-107494, CVE-2026-124709), tous HIGH, puis la glibc
 # (CVE-2026-136270, HIGH, relevée par Trivy le 2026-12-10 alors que l'image
-# de base la plus récente a encore 2.41-12+deb13u5). On installe les
+# de base la plus récente a encore 2.41-12+deb13u5), puis shadow-utils
+# (passwd et login.defs, CVE-2026-150246, HIGH, relevée le 2026-12-24). On installe les
 # versions corrigées pour garder le scan Trivy bloquant, sans ignorer les
 # CVE. À retirer quand l'image de base les embarque.
 RUN apt-get update \
@@ -23,6 +24,8 @@ RUN apt-get update \
         libssl3t64=3.5.10-1~deb13u1 \
         openssl=3.5.10-1~deb13u1 \
         openssl-provider-legacy=3.5.10-1~deb13u1 \
+        passwd=1:4.17.5-0+deb13u1 \
+        login.defs=1:4.17.5-0+deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONUNBUFFERED=1 \
