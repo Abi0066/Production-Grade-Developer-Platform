@@ -28,6 +28,8 @@
 #     est faite avec cette image en cache ; celles de Kyverno ne l'étaient pas toutes. Elle a démarré 76 s après la
 #     fin de la n° 1 : quelques requêtes ont échoué avant même le drain, sur des entrées conntrack (SYN_SENT, 120 s)
 #     laissées par la coupure précédente. La série « après » est partie sans aucune entrée de ce type.
+#   - Section 1 : sortie d'une première version de drain-test.sh, sans ses lignes « evicting pod » ni ses cinq
+#     exemples de requêtes en échec. Les sections 3 à 6 sont les sorties complètes des scripts.
 #   - Un drain est un arrêt volontaire. La perte brutale d'un nœud n'est pas testée : un PodDisruptionBudget n'y
 #     change rien.
 #   - Après un drain, les pods restent regroupés sur l'autre worker jusqu'à la prochaine release.
