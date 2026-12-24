@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Same two scenarios as scripts/canary-demo.sh, but released through Git: every step is
+# Same two scenarios as the former kubectl demo, released through Git: every step is
 # a commit + push, ArgoCD reconciles, Argo Rollouts runs the canary.
 #
 #   ./scripts/canary-demo-gitops.sh

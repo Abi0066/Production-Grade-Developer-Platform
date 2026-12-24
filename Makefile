@@ -14,7 +14,7 @@ SHELL := /bin/bash
 CLUSTER_NAME ?= platform
 NAMESPACE    ?= aiops
 
-.PHONY: help setup up down build demo-crash demo-oom status apps logs ports \
+.PHONY: help setup up down build demo demo-drain demo-crash demo-oom status apps logs ports \
         clean-images agent-logs agent-health test lint validate last-analysis \
         grafana-password argocd-password seal-secrets
 
@@ -29,7 +29,7 @@ help:
 	@echo "    make setup        # installe kind + kubectl"
 	@echo "    make up           # crée le cluster ; Argo CD déploie tout depuis Git"
 	@echo "    make apps         # état des applications Argo CD"
-	@echo "    make demo-oom     # provoque un OOMKill et affiche le diagnostic de l'agent"
+	@echo "    make demo         # version cassée : retirée par le canary, expliquée par l'agent"
 	@echo ""
 
 ## setup : installe kind et kubectl dans ~/.local/bin (sans root)
@@ -50,6 +50,14 @@ down:
 ## build : construit les images (et les recharge si le cluster existe)
 build:
 	@./scripts/build-images.sh
+
+## demo : une version cassée est contenue, retirée puis expliquée (5 min)
+demo:
+	@./scripts/demo-canary.sh
+
+## demo-drain : vide un nœud sous charge, zéro requête perdue (3 min)
+demo-drain:
+	@./scripts/drain-test.sh $(CLUSTER_NAME)-worker
 
 ## demo-crash : fait crasher un pod d'orders-api (CrashLoopBackOff)
 demo-crash:
