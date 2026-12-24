@@ -1,0 +1,23 @@
+# Mode visiteur (bootstrap/up.sh) : patch JSON de l'application racine. Il
+# demande à l'application observability de ne pas déployer les SealedSecrets de
+# Git, chiffrés pour la clé du propriétaire du dépôt ; up.sh a déjà créé les
+# Secrets du même nom, avec des valeurs aléatoires.
+- op: add
+  path: /spec/source/kustomize/patches/-
+  value:
+    target:
+      kind: Application
+      name: observability
+    patch: |-
+      - op: add
+        path: /spec/source/kustomize
+        value:
+          patches:
+            - target:
+                kind: SealedSecret
+              patch: |-
+                $patch: delete
+                apiVersion: bitnami.com/v1alpha1
+                kind: SealedSecret
+                metadata:
+                  name: any

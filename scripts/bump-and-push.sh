@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Release through Git: render the Rollout for <tag>, commit, push, and let
-# ArgoCD reconcile it. This is the "real" path; scripts/deploy-version.sh is the
-# local shortcut that applies the same render with kubectl.
+# ArgoCD reconcile it. Needs write access; `make demo` does not.
 #
 #   ./scripts/bump-and-push.sh v2        # healthy release
 #   ./scripts/bump-and-push.sh v3 100    # release that fails 100% of /api/orders
