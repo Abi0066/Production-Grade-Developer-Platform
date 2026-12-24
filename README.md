@@ -21,7 +21,7 @@ Method, raw output and limits: [07-zero-downtime.txt](docs/evidence/07-zero-down
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
   dev[Commit] --> ci[CI: tests, Trivy, cosign]
   ci --> ghcr[(GHCR: signed images)]
   dev --> git[(Git: gitops/)]

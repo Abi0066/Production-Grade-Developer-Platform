@@ -21,7 +21,7 @@ Méthode, sorties brutes et limites : [07-zero-downtime.txt](docs/evidence/07-ze
 ## Fonctionnement
 
 ```mermaid
-flowchart LR
+flowchart TB
   dev[Commit] --> ci[CI : tests, Trivy, cosign]
   ci --> ghcr[(GHCR : images signées)]
   dev --> git[(Git : gitops/)]
