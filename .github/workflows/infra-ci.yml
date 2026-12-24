@@ -25,7 +25,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Le runner a podman ET docker : on choisit docker, le runtime de
       # référence sur GitHub Actions.
@@ -41,7 +41,7 @@ jobs:
         # Le nom du check, `images (agent)`, est requis par le ruleset main.
         context: [agent]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Construction de l'image (${{ matrix.context }})
         run: docker build -t "aiops-${{ matrix.context }}:ci" "${{ matrix.context }}"
@@ -52,7 +52,7 @@ jobs:
       # l'action et de Trivy sont épinglées pour que le résultat soit
       # reproductible.
       - name: Scan de vulnérabilités (Trivy)
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: aiops-${{ matrix.context }}:ci
           version: v0.76.2

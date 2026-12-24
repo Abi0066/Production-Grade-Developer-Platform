@@ -35,11 +35,6 @@ export PATH="$HOME/.local/bin:$PATH"
 
 NAMESPACE="aiops"
 OUT_DIR="gitops/observability/secrets"
-# Nom du Secret et clé lue par ses consommateurs.
-SECRETS=(
-    "aiops-webhook-token token"      # Alertmanager -> agent (en-tête Bearer)
-    "aiops-grafana-admin password"   # compte admin de Grafana
-)
 
 command -v kubeseal >/dev/null || die "kubeseal introuvable (v0.41.2 dans ~/.local/bin)."
 umask 077
@@ -78,7 +73,7 @@ else
 fi
 
 mkdir -p "$OUT_DIR"
-for entry in "${SECRETS[@]}"; do
+for entry in "${PLATFORM_SECRETS[@]}"; do
     read -r name field _ <<<"$entry"
     out="$OUT_DIR/$name.yaml"
     if [[ -f "$out" && "$reseal" != "1" ]]; then

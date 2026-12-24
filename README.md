@@ -1,88 +1,108 @@
 # Production-Grade Developer Platform
 
-Plateforme de développement **GitOps** et de **progressive delivery** sur Kubernetes,
-couvrant l'infrastructure as code, le DevSecOps et une observabilité orientée
-AIOps / prompt-ready.
+[Version française](README.fr.md)
 
-## Objectif
+A Kubernetes platform where a broken release withdraws itself and an AI agent explains why. Argo CD deploys it all from Git, and the measured results link to raw command output.
 
-Construire une plateforme complète capable d'héberger une micro-application avec :
+![make demo: a broken v3 is released, limited to 20 % of the traffic, withdrawn, then explained by the agent](docs/media/demo.gif)
 
-- un déploiement **100 % automatisé**, de la modification de code jusqu'à la mise en
-  production, sans étape manuelle ;
-- un **zero downtime** garanti, y compris pendant les montées de version ;
-- des **règles de sécurité strictes** appliquées de bout en bout, de la chaîne
-  d'intégration jusqu'au runtime.
+*A real run of `make demo`, with the waiting time cut. The unedited output is in [09-showcase.txt](docs/evidence/09-showcase.txt).*
 
-## Périmètre
+## Measured results
 
-| Domaine | Contenu visé |
+| What happens, under 50 requests/s | Result |
 |---|---|
-| GitOps | État désiré versionné, réconciliation continue, aucune dérive manuelle tolérée |
-| Progressive delivery | Livraison par étapes contrôlées avec retour arrière automatique |
-| Kubernetes | Socle d'exécution de la plateforme et de la micro-application |
-| Infrastructure as code | Provisionnement reproductible, revu et versionné |
-| DevSecOps | Contrôles de sécurité intégrés à chaque étape du pipeline |
-| Observabilité | Métriques, traces, logs et signaux exploitables par des agents AIOps |
+| Upgrade from v1 to v2 | 0 of 16,500 requests lost |
+| Drain of either worker node | 0 of 13,501 requests lost, 85 % before the fixes |
+| Release of a v3 that fails every request | Withdrawn after 85 s; only the canary's 20 % share of the traffic was exposed |
 
-## Application hôte
+Method, raw output and limits: [07-zero-downtime.txt](docs/evidence/07-zero-downtime.txt).
 
-La plateforme héberge une **micro-application** qui sert de cas d'usage de référence :
-elle doit être déployée, mise à jour et supervisée par la plateforme elle-même, sans
-intervention manuelle.
+## How it works
 
-## Exigences
+```mermaid
+flowchart TB
+  dev[Commit] --> ci[CI: tests, Trivy, cosign]
+  ci --> ghcr[(GHCR: signed images)]
+  dev --> git[(Git: gitops/)]
+  git --> argo[Argo CD]
 
-1. **Automatisation totale** — aucun déploiement réalisé à la main, ni pour
-   l'infrastructure, ni pour l'application.
-2. **Zero downtime** — toute mise à jour reste disponible pour les utilisateurs, avec
-   vérification automatique de la santé avant et après bascule.
-3. **Sécurité stricte** — moindre privilège, secrets maîtrisés, artefacts vérifiés,
-   politiques appliquées et non contournables.
+  subgraph cluster[kind cluster, 3 nodes]
+    argo --> kyverno{Kyverno: signed?}
+    kyverno --> rollout["Argo Rollouts canary: 20, 50, 100 %"]
+    users[Users] --> envoy[Envoy Gateway]
+    envoy -->|weights set by the canary| rollout
+    rollout --> prom[Prometheus]
+    envoy --> obs[Loki and Tempo]
+    prom -->|"success rate below 95 %: withdraw"| rollout
+    prom -->|alert| agent[AIOps agent]
+    obs --> agent
+    agent --> llm[Ollama, local LLM]
+  end
 
-## Statut
-
-Les phases 0 à 8 de [PLAN.md](PLAN.md) sont livrées. Chaque phase se termine par une preuve brute (sorties de commandes) rangée dans
-[`docs/evidence/`](docs/evidence/).
-
-| Phase | Ce qui fonctionne | Preuve |
-|---|---|---|
-| 0. Préparer | Décisions du plan notées, licence MIT de ce dépôt | [00-prepare.txt](docs/evidence/00-prepare.txt) |
-| 1. Rapatrier les dépôts | k8s-aiops-agent et orders-gitops importés avec leur historique ; leurs tests tournent dans la CI de ce dépôt | [01-history-import.txt](docs/evidence/01-history-import.txt) |
-| 2. Un seul cluster, un seul GitOps | Cluster kind à trois nœuds ; une application Argo CD racine déploie tout depuis Git ; Flux retiré | [02-single-gitops.txt](docs/evidence/02-single-gitops.txt) |
-| 2b. orders-api, cible des incidents | Démos crash et fuite mémoire sur orders-api, diagnostiquées par l'agent AIOps | [02b-orders-api-failure-modes.txt](docs/evidence/02b-orders-api-failure-modes.txt) |
-| 3. Gateway API | Envoy Gateway remplace ingress-nginx ; Argo Rollouts règle les poids du canary par une HTTPRoute ; promotion de v2 et retour arrière de v3 rejoués | [03-gateway-api.txt](docs/evidence/03-gateway-api.txt) |
-| 4. Le canary et l'agent | L'alerte `OrdersApiRolloutAborted` déclenche l'agent, qui explique un canary annulé : métrique, valeur mesurée, seuil et commit | [04-canary-agent.txt](docs/evidence/04-canary-agent.txt) |
-| 5. Sécurité | Images de l'agent signées (cosign sans clé) et refusées par Kyverno sans signature ; Pod Security Standards « restricted » sur `aiops` et `orders` ; Secrets scellés dans Git (Sealed Secrets) ; NetworkPolicy en refus par défaut, appliquées par kindnet | [05a-signed-images.txt](docs/evidence/05a-signed-images.txt), [05b-pod-security-network.txt](docs/evidence/05b-pod-security-network.txt) |
-| 6. Observabilité | orders-api tracé sans changer son image (OpenTelemetry) ; traces dans Tempo, logs des pods dans Loki (gardés après suppression du pod), liés dans Grafana. Depuis l'alerte d'un canary en échec, l'agent trouve la trace d'une requête v3 en erreur et lit son log d'accès dans Loki ; le texte de l'analyse contient cette ligne, ajoutée par le code quand le LLM l'omet | [06a-telemetry-pipeline.txt](docs/evidence/06a-telemetry-pipeline.txt), [06b-agent-cites-loki.txt](docs/evidence/06b-agent-cites-loki.txt), [06c-analysis-quotes-loki.txt](docs/evidence/06c-analysis-quotes-loki.txt) |
-| 7. Zéro downtime | Sous 50 requêtes/s, vider l'un ou l'autre worker et monter de v1 à v2 ne perd aucune requête (k6) ; avant les correctifs, vider le nœud d'Envoy en perdait 85 %. Envoy et Kyverno redondants, PodDisruptionBudget, arrêt progressif. Une v3 cassée ne touche que les 20 % de trafic du canary, pendant 85 s | [07-zero-downtime.txt](docs/evidence/07-zero-downtime.txt) |
-| 8. Infrastructure as code | VPC et module EKS optionnel, désactivé par défaut ; en CI : `fmt`, `validate`, tflint, Trivy et un `terraform plan` contre un AWS simulé. Jamais appliqué sur AWS | [08-terraform.txt](docs/evidence/08-terraform.txt) |
-
-Reste la phase 9 : la vitrine. Ce README sera alors réécrit en
-anglais et en français, avec un schéma et une démo.
-
-### Lancer la plateforme
-
-Prérequis : Linux, podman sans root (ou docker), `make`, `curl` et un accès réseau
-(Argo CD lit `main` sur GitHub, les images viennent de GHCR). L'amorçage s'arrête si
-les limites inotify sont trop basses et affiche la commande `sysctl` à lancer une fois
-avec root.
-
-```bash
-make setup   # installe kind et kubectl dans ~/.local/bin, sans root
-NEW_KEY=1 make seal-secrets   # fork seulement : nouvelle clé de scellement, puis committer et pousser
-make up      # cluster kind, Argo CD, puis tout le reste depuis Git
-make ports   # URL d'accès (orders-api, Prometheus, Grafana, Argo CD)
-make down    # détruit le cluster
+  ghcr --> kyverno
 ```
 
-Les Secrets sont chiffrés dans Git pour une seule clé, gardée hors du dépôt dans
-`~/.config/production-grade-platform/sealed-secrets/`. Sans elle, `make up` s'arrête et
-dit quoi faire : restaurer sa sauvegarde, ou (pour un fork) créer une nouvelle clé avec
-`make seal-secrets`, committer, pousser, puis viser sa branche avec `GITOPS_REVISION`.
-La clé privée n'a pas de phrase de passe : sauvegarder ce dossier chiffré (coffre de mots
-de passe, archive `gpg -c`).
+1. **Release.** Argo CD applies what Git says and reverts manual changes.
+2. **Canary.** Argo Rollouts sends 20 % of the traffic to the new version and measures its success rate in Prometheus. Three bad measurements withdraw it.
+3. **Explanation.** The alert reaches the agent. Its code decides the verdict: metric, measured value, threshold, commit. It then finds a failing request in Tempo and its log line in Loki. The LLM only writes the text.
 
-Au premier démarrage, Ollama télécharge son modèle : compter jusqu'à 20 minutes. La
-mémoire est le risque principal ; voir « Risques et pièges connus » dans
-[PLAN.md](PLAN.md).
+That last split is the main design rule: **code decides, the LLM explains.** The model cannot trigger an action, and the evidence stays in the report even when the model leaves it out.
+
+## Try it
+
+You need Linux, rootless Podman (or Docker), `git`, `make`, `jq`, `curl`, `openssl` and `python3`. It was tested on Fedora with Podman and 30 GB of RAM. Nothing to fork, no account, no secret to provide.
+
+```bash
+git clone https://github.com/Abi0066/Production-Grade-Developer-Platform.git
+cd Production-Grade-Developer-Platform
+make setup   # installs kind and kubectl in ~/.local/bin, without root
+make up      # creates the cluster, then Argo CD deploys everything from Git
+make demo    # the story above, about 4 minutes
+```
+
+`~/.local/bin` must be in your `PATH`. The first `make up` downloads the images and the LLM: allow up to 25 minutes. If the inotify limits are too low, it stops and prints the commands to run as root.
+
+| Command | What it does |
+|---|---|
+| `make demo-drain` | Drains a worker node under load and counts the lost requests |
+| `make demo-oom` | Leaks memory in one pod until Kubernetes kills it; the agent diagnoses it |
+| `make apps`, `make ports` | State of the Argo CD applications, access URLs |
+| `make validate` | Checks scripts, manifests, alert rules and Terraform, in containers |
+| `make down` | Deletes the cluster |
+
+## What is inside
+
+| Area | Tools | Evidence |
+|---|---|---|
+| GitOps | Argo CD, one root application | [02](docs/evidence/02-single-gitops.txt) |
+| Progressive delivery | Argo Rollouts, Gateway API, Envoy Gateway | [03](docs/evidence/03-gateway-api.txt) |
+| AIOps | Python agent, Ollama, deterministic verdicts | [04](docs/evidence/04-canary-agent.txt), [06c](docs/evidence/06c-analysis-quotes-loki.txt) |
+| Supply chain | Trivy, keyless cosign signatures, SBOM; Kyverno refuses unsigned agent images | [05a](docs/evidence/05a-signed-images.txt) |
+| Runtime security | Restricted pods, default-deny network policies, Sealed Secrets | [05b](docs/evidence/05b-pod-security-network.txt) |
+| Observability | OpenTelemetry, Prometheus, Loki, Tempo, Grafana | [06a](docs/evidence/06a-telemetry-pipeline.txt), [06b](docs/evidence/06b-agent-cites-loki.txt) |
+| Zero downtime | Redundant gateway and admission, disruption budgets, k6 | [07](docs/evidence/07-zero-downtime.txt) |
+| Infrastructure as code | Terraform VPC and optional EKS module, plan tested against a mocked AWS | [08](docs/evidence/08-terraform.txt) |
+
+## Problems worth telling
+
+- **An analysis that called a dead release healthy.** Wrapping the whole Prometheus query in `or vector(1)` protects a cold start. But when every request fails there is no 2xx series, so the ratio is empty and the fallback answers 100 %. The success count now falls back to 0 before the division.
+- **A security control that caused the outage.** Kyverno refuses every pod when it cannot answer. Kyverno and the gateway each had one replica, on the drained node: the gateway stopped, and nothing could start it elsewhere. 85 % of requests were lost. The refusal stays, since it keeps unsigned images out. Both became redundant instead.
+- **Requests lost by a clean shutdown.** A stopping pod closed its port before Envoy knew it was leaving. A 10-second `preStop` pause lets Envoy learn first.
+- **Checks that passed without checking.** Trivy found nothing in the EKS module because the module was disabled, and an upgrade test could succeed without deploying anything. Both now fail when they should.
+- **An LLM that forgets the evidence.** The local model left out the log line it was asked to quote. The code now adds it.
+
+## Limits
+
+- It runs on one machine, with a single control plane. Drains are tested; the sudden loss of a node is not.
+- The EKS module has never been applied. Its plan is checked against a mocked AWS, which knows nothing about quotas, IAM permissions or regional availability.
+- On a CPU, the local LLM takes about a minute, and its explanations are in French.
+- The repository's Secrets are sealed for the owner's cluster. A fresh clone gets random ones, generated in its own cluster.
+
+## Repository
+
+`gitops/` is the desired state, `agent/` the AIOps agent, `terraform/` the AWS part, `bootstrap/` the only manual step, `scripts/` the demos and tests, `docs/evidence/` the proofs. The demo application lives in [orders-api](https://github.com/Abi0066/orders-api). History: [CHANGELOG.md](CHANGELOG.md). Plan and decisions, in French: [PLAN.md](PLAN.md).
+
+To run your own fork, replace the repository URL in `gitops/`, then create your sealing key with `NEW_KEY=1 make seal-secrets` (needs `kubeseal`), commit and push. If a cluster is already running without a key, run `make down` first. Back up `~/.config/production-grade-platform/sealed-secrets/`: without that key, the Secrets in Git cannot be decrypted.
+
+License: [MIT](LICENSE)

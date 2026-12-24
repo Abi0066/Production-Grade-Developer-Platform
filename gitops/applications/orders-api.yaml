@@ -18,8 +18,7 @@ spec:
     server: https://kubernetes.default.svc
     namespace: orders
   # orders-gitops avait prune et selfHeal à false. Ici tout passe par Git :
-  #   - selfHeal annule un `kubectl apply` manuel (scripts/deploy-version.sh,
-  #     repris en phase 3) ;
+  #   - selfHeal annule un `kubectl apply` manuel ;
   #   - prune n'a rien à retirer pendant un canary : le plugin Gateway API
   #     modifie les poids de l'HTTPRoute de Git, il ne crée pas de ressource.
   syncPolicy:

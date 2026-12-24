@@ -71,14 +71,14 @@ jobs:
     env:
       IMAGE: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Tag immuable
         run: echo "TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -89,7 +89,7 @@ jobs:
       # GHCR, et c'est exactement celle-là qui est poussée. Le scan
       # d'infra-ci ne suffit pas : il tourne en parallèle, sur une autre
       # construction, et ce workflow ne l'attend pas.
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           push: false
@@ -110,7 +110,7 @@ jobs:
       # Même gate que infra-ci (mêmes versions, mêmes seuils) : une CVE
       # HIGH/CRITICAL corrigeable bloque la publication.
       - name: Scan de vulnérabilités (Trivy) avant publication
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}:${{ env.TAG }}
           version: v0.76.2
@@ -127,7 +127,7 @@ jobs:
           digest=$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${TAG}" | cut -d@ -f2)
           echo "DIGEST=${digest}" >> "$GITHUB_ENV"
 
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.5
 
@@ -137,7 +137,7 @@ jobs:
       # SBOM au format SPDX, produit par la même version de Trivy que le scan,
       # puis attaché à l'image comme attestation signée.
       - name: SBOM (Trivy, SPDX)
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}:${{ env.TAG }}
           version: v0.76.2
@@ -148,7 +148,7 @@ jobs:
         run: cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${IMAGE}@${DIGEST}"
 
       - name: Attestation de provenance (SLSA)
-        uses: actions/attest-build-provenance@v4.2.2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ env.DIGEST }}
