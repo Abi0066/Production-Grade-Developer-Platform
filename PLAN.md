@@ -124,6 +124,7 @@ Dix phases, dans un ordre où chacune laisse une plateforme qui fonctionne. Les 
 9. **La vitrine**
    - À faire : un README unique avec le schéma, un GIF de démo et tous les « pièges résolus » réunis ; un CHANGELOG ; le lien de chaque ancien dépôt vers la plateforme.
    - Fini quand : un clone neuf suffit à lancer `make up` puis `make demo`, en suivant seulement le README.
+   - Écart (2026-12-24) : `make demo` ne pousse rien. Argo CD suit un commit de la branche publique `demo/broken-release`, jamais fusionnée, puis revient : un visiteur n'a pas de droit d'écriture. Sans la clé de scellement, `make up` crée des Secrets aléatoires dans le cluster. Les liens depuis les anciens dépôts restent à ajouter, avec accord.
 
 ## Décisions à prendre avant de commencer
 
